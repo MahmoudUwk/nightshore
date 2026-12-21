@@ -41,7 +41,7 @@ object WeatherRender {
             when {
                 missingLoc -> {
                     p.message("Set your location", "Tap to choose a city")
-                    return p.done("Weather location not set", Act.Settings)
+                    return p.done("Weather location not set", Act.PickLocation)
                 }
                 busy -> {
                     p.message("Fetching weather\u2026")

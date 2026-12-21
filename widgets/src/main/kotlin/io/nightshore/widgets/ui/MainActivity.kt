@@ -81,6 +81,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -119,6 +121,7 @@ import io.nightshore.widgets.widget.Renderer
 import io.nightshore.widgets.widget.WeatherReceiver
 import io.nightshore.widgets.widget.WeatherStripReceiver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -151,13 +154,22 @@ object Ui {
 }
 
 class MainActivity : ComponentActivity() {
+    private var openLocationToken by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Ink.load(this)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Ink.NIGHT))
         Refresher.schedule(this)
-        setContent { Settings() }
+        if (intent?.data?.getQueryParameter("focus") == "location") openLocationToken++
+        setContent { Settings(openLocationToken) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.data?.getQueryParameter("focus") == "location") openLocationToken++
     }
 }
 
@@ -237,7 +249,7 @@ private fun pin(ctx: Context, receiver: Class<*>): Boolean {
 private enum class ZonePickerTarget { PRIMARY, SECOND }
 
 @Composable
-private fun Settings() {
+private fun Settings(openLocationToken: Int) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val scope = rememberCoroutineScope()
@@ -247,6 +259,8 @@ private fun Settings() {
     var note by remember { mutableStateOf("") }
     var locStatus by remember { mutableStateOf("") }
     var zonePicker by remember { mutableStateOf<ZonePickerTarget?>(null) }
+    var showLocationDialog by remember { mutableStateOf(openLocationToken > 0) }
+    LaunchedEffect(openLocationToken) { if (openLocationToken > 0) showLocationDialog = true }
 
     fun restyle() { rev++; Refresher.redrawAsync(ctx) }
     fun refetch() {
@@ -309,6 +323,28 @@ private fun Settings() {
         )
     }
 
+    if (showLocationDialog) {
+        LocationPickerDialog(
+            currentLabel = when {
+                prefs.autoLocation && has(Manifest.permission.ACCESS_COARSE_LOCATION) && prefs.deviceFix != null -> prefs.deviceFix!!.third
+                prefs.hasCity -> prefs.city
+                else -> "Not set yet"
+            },
+            onPickPlace = { place ->
+                prefs.city = place.name; prefs.cityLat = place.lat; prefs.cityLon = place.lon
+                prefs.autoLocation = false; prefs.deviceFix = null
+                locStatus = ""; showLocationDialog = false; refetch()
+            },
+            onUseDevice = {
+                prefs.autoLocation = true; locStatus = ""
+                showLocationDialog = false
+                if (!has(Manifest.permission.ACCESS_COARSE_LOCATION)) locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                else grabFreshLocation()
+            },
+            onDismiss = { showLocationDialog = false },
+        )
+    }
+
     Column(
         Modifier.fillMaxSize().background(Ui.night).systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -324,7 +360,8 @@ private fun Settings() {
         val stageH = (selected.previewHeight + 40f).coerceAtLeast(210f)
         BoxWithConstraints(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-                .background(Brush.verticalGradient(listOf(Color(0xFF070B16), Color(0xFF16233C), Color(0xFF2A3A55)))),
+                .background(Brush.verticalGradient(listOf(Color(0xFF070B16), Color(0xFF16233C), Color(0xFF2A3A55))))
+                .clickable(enabled = selected.kind == Kind.WEATHER) { showLocationDialog = true },
         ) {
             val wDp = maxWidth.value - 28f
             val stars = remember { List(80) { Triple(Random.nextFloat(), Random.nextFloat(), Random.nextFloat()) } }
@@ -358,7 +395,11 @@ private fun Settings() {
             Segmented(Style.entries.map { it.label }, Style.entries.indexOf(remember(rev, selected) { prefs.style(selected.kind) })) {
                 prefs.setStyle(selected.kind, Style.entries[it]); restyle()
             }
-            KindOptions(selected.kind, prefs, rev, onChange = ::restyle, onOpenZonePicker = { zonePicker = it })
+            KindOptions(
+                selected.kind, prefs, rev, onChange = ::restyle,
+                onOpenZonePicker = { zonePicker = it },
+                onOpenLocationPicker = { showLocationDialog = true },
+            )
             selected.add.forEach { (label, receiver) ->
                 PillButton(label) { note = if (pin(ctx, receiver)) "" else "Your launcher can\u2019t add it from here. Long-press the home screen, then Widgets \u203A Nightshore." }
             }
@@ -366,9 +407,6 @@ private fun Settings() {
         }
 
         Card("Location, time zone & units") {
-            var query by remember { mutableStateOf("") }
-            var results by remember { mutableStateOf<List<Place>>(emptyList()) }
-            var status by remember { mutableStateOf("") }
             val auto = remember(rev) { prefs.autoLocation }
             val allowed = remember(rev) { has(Manifest.permission.ACCESS_COARSE_LOCATION) }
             val currentCity = remember(rev) { prefs.city }
@@ -414,39 +452,14 @@ private fun Settings() {
             }
             if (locStatus.isNotEmpty()) Text(locStatus, color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
 
-            fun search() {
-                if (query.isBlank()) return
-                status = "Searching\u2026"
-                scope.launch {
-                    val found = withContext(Dispatchers.IO) { runCatching { WeatherRepo.search(query) } }
-                    results = found.getOrDefault(emptyList())
-                    status = if (found.isFailure) "Search failed. Check the connection and try again." else if (results.isEmpty()) "No place by that name." else ""
-                }
-            }
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search city (current: $activeLabel)", fontFamily = Ui.inter) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
-                trailingIcon = { Text("Search", color = Ui.accent, fontSize = 13.sp, fontFamily = Ui.inter, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { search() }.padding(12.dp)) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Ui.text, unfocusedTextColor = Ui.text, focusedBorderColor = Ui.accent, unfocusedBorderColor = Ui.border,
-                    focusedLabelColor = Ui.accent, unfocusedLabelColor = Ui.text2, cursorColor = Ui.accent,
-                ),
-                shape = RoundedCornerShape(14.dp),
+            LocationSearchBox(
+                label = "Search city or lat, lon (current: $activeLabel)",
+                onPickPlace = { place ->
+                    prefs.city = place.name; prefs.cityLat = place.lat; prefs.cityLon = place.lon
+                    prefs.autoLocation = false; prefs.deviceFix = null
+                    locStatus = ""; refetch()
+                },
             )
-            if (status.isNotEmpty()) Text(status, color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
-            results.forEach { place ->
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) {
-                        prefs.city = place.name; prefs.cityLat = place.lat; prefs.cityLon = place.lon
-                        prefs.autoLocation = false; prefs.deviceFix = null
-                        results = emptyList(); query = ""; locStatus = ""; refetch()
-                    }.padding(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    Text(place.name, color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium)
-                    Text(place.detail, color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
-                }
-            }
 
             Label("Time zone (for clock, weather, agenda & timestamps)")
             val primaryZone = remember(rev) { prefs.primaryZone }
@@ -577,7 +590,8 @@ private fun Settings() {
 /** The settings that belong to one kind of widget. */
 @Composable
 private fun ColumnScope.KindOptions(
-    kind: Kind, prefs: Prefs, rev: Int, onChange: () -> Unit, onOpenZonePicker: (ZonePickerTarget) -> Unit,
+    kind: Kind, prefs: Prefs, rev: Int, onChange: () -> Unit,
+    onOpenZonePicker: (ZonePickerTarget) -> Unit, onOpenLocationPicker: () -> Unit,
 ) {
     val ctx = LocalContext.current
     if (kind == Kind.WEATHER) {
@@ -589,8 +603,16 @@ private fun ColumnScope.KindOptions(
             }
         }
         val unitText = if (remember(rev) { prefs.fahrenheit }) "\u00B0F" else "\u00B0C"
-        Text("Location: $locText ($unitText) \u2014 change it in \u201CLocation, time zone & units\u201D below.",
-            color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Location: $locText ($unitText)", color = if (locText == "Not set yet") Ui.cream else Ui.text2,
+                fontSize = 12.5.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
+            Text(
+                if (locText == "Not set yet") "Set location" else "Change",
+                color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onOpenLocationPicker)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
         Label("Forecast row (tapping the row on the widget flips it too)")
         Segmented(listOf("5-day", "Hourly"), if (remember(rev) { prefs.hourlyRow }) 1 else 0) { prefs.hourlyRow = it == 1; onChange() }
         Label("Chart on the full-size widget")
@@ -631,6 +653,101 @@ private fun ColumnScope.KindOptions(
     if (kind == Kind.AGENDA || kind == Kind.HERO) {
         Text("Shows the calendars ticked under Calendars below.",
             color = Ui.text2, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter)
+    }
+}
+
+@Composable
+private fun LocationSearchBox(
+    label: String,
+    autoFocus: Boolean = false,
+    onPickPlace: (Place) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<Place>>(emptyList()) }
+    var status by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+
+    suspend fun runSearch(q: String) {
+        val trimmed = q.trim()
+        if (trimmed.length < 2) {
+            results = emptyList(); status = ""; return
+        }
+        status = "Searching\u2026"
+        val found = withContext(Dispatchers.IO) { runCatching { WeatherRepo.search(trimmed) } }
+        if (query.trim() != trimmed) return
+        results = found.getOrDefault(emptyList())
+        status = if (found.isFailure) "Search failed. Check the connection and try again." else if (results.isEmpty()) "No place by that name." else ""
+    }
+
+    LaunchedEffect(query) {
+        delay(400L)
+        if (query.trim().length >= 2) runSearch(query)
+        else { results = emptyList(); status = "" }
+    }
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) runCatching { focus.requestFocus() }
+    }
+
+    OutlinedTextField(
+        value = query, onValueChange = { query = it }, singleLine = true,
+        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        label = { Text(label, fontFamily = Ui.inter) },
+        placeholder = { Text("London or 51.50, -0.12", fontFamily = Ui.inter, color = Ui.text2, maxLines = 1) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { scope.launch { runSearch(query) } }),
+        trailingIcon = {
+            Text("Search", color = Ui.accent, fontSize = 13.sp, fontFamily = Ui.inter,
+                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { scope.launch { runSearch(query) } }.padding(12.dp))
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Ui.text, unfocusedTextColor = Ui.text, focusedBorderColor = Ui.accent, unfocusedBorderColor = Ui.border,
+            focusedLabelColor = Ui.accent, unfocusedLabelColor = Ui.text2, cursorColor = Ui.accent,
+        ),
+        shape = RoundedCornerShape(14.dp),
+    )
+    if (status.isNotEmpty()) Text(status, color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
+    results.forEach { place ->
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) {
+                results = emptyList(); query = ""; status = ""; onPickPlace(place)
+            }.padding(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Text(place.name, color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium)
+            Text(place.detail, color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
+        }
+    }
+}
+
+@Composable
+private fun LocationPickerDialog(
+    currentLabel: String,
+    onPickPlace: (Place) -> Unit,
+    onUseDevice: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .fillMaxWidth(0.92f)
+                .clip(RoundedCornerShape(26.dp))
+                .background(Ui.sheet)
+                .border(1.dp, Ui.border, RoundedCornerShape(26.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Set weather location", color = Ui.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
+                Text(
+                    "Close", color = Ui.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onDismiss).padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+            Text("Type a city, town, or latitude, longitude — or use your phone\u2019s approximate location.",
+                color = Ui.text2, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter)
+            LocationSearchBox(label = "City or lat, lon ($currentLabel)", autoFocus = true, onPickPlace = onPickPlace)
+            PillButton("Use approximate phone location", onClick = onUseDevice)
+        }
     }
 }
 

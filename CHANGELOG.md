@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-21)
+- Tapping a Weather or Dashboard widget before a location is set now opens an auto-focused **Set weather location** dialog immediately (live debounced search + **Use approximate phone location** button).
+- Added manual `lat, lon` coordinate entry (e.g., `51.50, -0.12`) alongside city/town search, plus a direct **Set location / Change** button inside the Weather widget card.
+
 ## 0.1.0 (2026-12-21)
 - Initial public release under **GPL-3.0-or-later**.
 - **Widgets**: Weather & Weather strip (with auto-expanding live clock header), Clock (primary + searchable second IANA time zone), System Pulse (local battery, power, temperature, RAM, and per-core CPU frequency), AI briefing (HuggingNews Atom feed reader with in-app reading sheet), Agenda, and Dashboard.

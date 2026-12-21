@@ -92,8 +92,8 @@ Pick any image (≤25 MB) for **Home**, **Lock**, or **Both**, or any video (≤
 ## Setup
 
 ### Weather location
-Open **Nightshore** → **Location, time zone & units**:
-- **Search any city** (Open-Meteo geocoding, no API key), or
+Tap an unset Weather widget — or open **Nightshore** → **Weather** → **Set location** (or **Location, time zone & units**):
+- **Search any city/town** (Open-Meteo geocoding, no API key), or enter **manual coordinates** (`lat, lon`, e.g. `51.50, -0.12`), or
 - Enable **Follow my location** and tap **Allow approximate location** / **Update current location now** for a one-shot coarse fix (no background GPS). Revoking permission clears the cached fix.
 
 There is no hardcoded default city; new installs prompt you to pick one. Toggle **°C / °F** in the same card.

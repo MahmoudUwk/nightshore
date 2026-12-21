@@ -1,0 +1,2 @@
+- Tapping a Weather/Dashboard widget without a location now opens the location picker dialog immediately (auto-focused with live search).
+- Added manual latitude, longitude entry (e.g. "51.50, -0.12") and a Set/Change location button right inside the Weather card.

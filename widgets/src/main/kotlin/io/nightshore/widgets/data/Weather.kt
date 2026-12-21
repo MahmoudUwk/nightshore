@@ -229,9 +229,20 @@ object WeatherRepo {
         return true
     }
 
+    private val COORDS_RX = Regex("""^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$""")
+
     fun search(query: String): List<Place> {
+        val trimmed = query.trim()
+        COORDS_RX.matchEntire(trimmed)?.let { m ->
+            val lat = m.groupValues[1].toDoubleOrNull()
+            val lon = m.groupValues[2].toDoubleOrNull()
+            if (lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                val label = "%.2f, %.2f".format(Locale.US, lat, lon)
+                return listOf(Place(label, "Custom coordinates", lat, lon))
+            }
+        }
         val url = "https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&format=json&name=" +
-            URLEncoder.encode(query.trim(), "UTF-8")
+            URLEncoder.encode(trimmed, "UTF-8")
         val arr = JSONObject(http(url)).optJSONArray("results") ?: return emptyList()
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)

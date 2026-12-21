@@ -203,7 +203,7 @@ object HeroRender {
             }
         }
         val divX = pad + leftW + 6f
-        p.hit(0f, 0f, divX, top + 62f, if (wx == null && WeatherRepo.target(ctx) == null) Act.Settings else Act.Refresh)
+        p.hit(0f, 0f, divX, top + 62f, if (wx == null && WeatherRepo.target(ctx) == null) Act.PickLocation else Act.Refresh)
         if (!p.floating) p.c.drawLine(divX, top + 2f, divX, bottom - 2f, p.stroke(Ink.a(Ink.ACCENT, 0.13f), 0.8f, shadow = false))
 
         // ── Agenda column
@@ -251,7 +251,7 @@ object HeroRender {
         }
         val desc = (wx?.let { "${it.place} ${deg(it.temp)}. " } ?: "") + (next?.let { "${countdown(it, now, fmt)}, ${it.title}" } ?: "Clear schedule")
         return p.done(desc, when {
-            wx == null && WeatherRepo.target(ctx) == null -> Act.Settings
+            wx == null && WeatherRepo.target(ctx) == null -> Act.PickLocation
             wx == null -> Act.Refresh
             else -> Act.Hourly
         })
