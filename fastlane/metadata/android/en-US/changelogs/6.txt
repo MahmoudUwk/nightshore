@@ -1,0 +1,3 @@
+- Fixed System Pulse charging bar glow dropping out on Pixel charge-hold ("Not charging" while plugged in): shimmer and cream beacon now stay consistently active whenever plugged in, labeled "Plugged".
+- Removed ProgressBar minHeight constraint and brightened the shimmer sweep so it renders reliably on the 7 dp battery bar.
+- Refreshed Pulse immediately on app update (MY_PACKAGE_REPLACED) and widened the top-right refresh button hit target.

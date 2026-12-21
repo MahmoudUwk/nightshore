@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 (2026-12-21)
+- Fixed System Pulse charging shimmer dropping out while plugged in at 100% / charge-hold (`BATTERY_STATUS_NOT_CHARGING`): now stays consistently active whenever `plugged != 0` (labeled `"Plugged"` instead of `"Not charging"`).
+- Fixed `fx_shimmer.xml` `ProgressBar` min-size constraints, brightened `avd_charge_shimmer.xml`, widened the refresh button hit target, and registered `MY_PACKAGE_REPLACED` so Pulse refreshes right after an app update.
+
 ## 0.1.4 (2026-12-21)
 - Decoupled **System Pulse** from the global **Animations** toggle so its pulsing live beacon and charging shimmer are always on (zero extra wake-ups). Weather, Clock, and Agenda animations remain optional and off by default.
 

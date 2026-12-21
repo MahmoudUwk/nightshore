@@ -99,7 +99,7 @@ object PulseRender {
         val headY = top + btn / 2f
         val rx = p.w - pad - btn / 2f
         refreshButton(p, rx, headY, btn)
-        p.hit(rx - btn / 2f - 10f, 0f, btn + pad + 10f, top + btn + 6f, Act.PulseRefresh)
+        p.hit(rx - btn / 2f - 18f, 0f, btn + pad + 18f, top + btn + 14f, Act.PulseRefresh)
 
         val dotX = pad + 7f
         p.c.drawCircle(dotX, headY, 2.4f, p.fill(liveColor))

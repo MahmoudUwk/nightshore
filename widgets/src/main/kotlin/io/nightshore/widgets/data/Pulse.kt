@@ -86,13 +86,13 @@ object PulseRepo {
             BatteryManager.BATTERY_PLUGGED_DOCK -> "Dock"
             else -> ""
         }
-        val isCharging = statusInt == BatteryManager.BATTERY_STATUS_CHARGING ||
-            (statusInt == BatteryManager.BATTERY_STATUS_FULL && pluggedInt != 0)
+        val isPlugged = pluggedInt != 0
+        val isCharging = statusInt == BatteryManager.BATTERY_STATUS_CHARGING || isPlugged
         val batteryStatus = when (statusInt) {
             BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
-            BatteryManager.BATTERY_STATUS_FULL -> if (pluggedInt != 0) "Charged" else "Full"
+            BatteryManager.BATTERY_STATUS_FULL -> if (isPlugged) "Charged" else "Full"
             BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
-            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not charging"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> if (isPlugged) "Plugged" else "Not charging"
             else -> "Battery"
         }
 
