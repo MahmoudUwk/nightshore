@@ -95,7 +95,6 @@ sealed interface Act {
     data object Alarms : Act
     data object Flip : Act
     data object Pulse : Act
-    data object PulseRefresh : Act
     data object PulseToggleLive : Act
     /** Open the in-app news reader, on this story (or on the whole list when the link is empty). */
     data class OpenStory(val link: String) : Act

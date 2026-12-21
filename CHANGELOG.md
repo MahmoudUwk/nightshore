@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8 (2026-12-21)
+- Made System Pulse's `LIVE` toggle unmistakably clear: **OFF** shows a dark outlined switch (`[● OFF]`), **ON** fills the switch with bright accent/cream, dark **`ON`** text, and a crisp white knob (`[ON ●]`).
+- Removed the redundant manual refresh button from System Pulse (and its dead `PulseRefresh` action/callback).
+
 ## 0.1.7 (2026-12-21)
 - Replaced System Pulse's `AUTO` / `LIVE` badge with a capsule **toggle switch** (track + sliding knob + `LIVE` label) so users immediately see it is interactive, including a mini switch in compact mode.
 - Removed the 1 dp hit-target overlap between the toggle switch and refresh button.

@@ -11,10 +11,7 @@ import io.nightshore.widgets.data.PulseRepo
 import io.nightshore.widgets.data.PulseSnapshot
 import io.nightshore.widgets.data.Style
 import io.nightshore.widgets.data.TimeFmt
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * Live system telemetry widget: Battery %, charging power, temperature, RAM, and per-core CPU scaling,
@@ -100,18 +97,12 @@ object PulseRender {
         val fmt = TimeFmt(p.ctx, TimeFmt.displayZone(p.ctx))
         val liveColor = if (snap.isCharging) Ink.CREAM else Ink.ACCENT
 
-        // ── Masthead: beacon + title on left, time + LIVE toggle switch + refresh button on right
+        // ── Masthead: beacon + title on left, time + LIVE ON/OFF toggle switch on right
         val btn = 22f
         val headY = top + btn / 2f
-        val rx = p.w - pad - btn / 2f
-        val refreshHitLeft = rx - btn / 2f - 3f
-        refreshButton(p, rx, headY, btn)
-        p.hit(refreshHitLeft, 0f, btn + pad + 3f, top + btn + 12f, Act.PulseRefresh)
-
-        val switchRight = rx - btn / 2f - 7f
-        val switchLeft = liveSwitch(p, switchRight, headY, live, snap.isCharging, compact = false)
-        val swHitLeft = switchLeft - 6f
-        p.hit(swHitLeft, 0f, refreshHitLeft - swHitLeft, top + btn + 12f, Act.PulseToggleLive)
+        val switchLeft = liveSwitch(p, p.w - pad, headY, live, snap.isCharging, compact = false)
+        val swHitLeft = switchLeft - 8f
+        p.hit(swHitLeft, 0f, p.w - swHitLeft, top + btn + 12f, Act.PulseToggleLive)
 
         val dotX = pad + 7f
         p.c.drawCircle(dotX, headY, 2.4f, p.fill(liveColor))
@@ -122,9 +113,9 @@ object PulseRender {
         p.text("System Pulse", titleX, headY + 4.4f, titleP)
         val timeP = p.tp(10f, p.text2, 480)
         val timeStr = fmt.time(snap.sampledAt)
-        val roomForTime = switchLeft - 8f - (titleX + titleP.measureText("System Pulse") + 6f)
+        val roomForTime = switchLeft - 10f - (titleX + titleP.measureText("System Pulse") + 6f)
         if (timeP.measureText(timeStr) <= roomForTime) {
-            p.text(timeStr, switchLeft - 7f, headY + 4.0f, timeP, Paint.Align.RIGHT)
+            p.text(timeStr, switchLeft - 9f, headY + 4.0f, timeP, Paint.Align.RIGHT)
         }
 
         // ── Hero battery % + status + live CPU micro-sparkline
@@ -279,80 +270,74 @@ object PulseRender {
         p.c.drawCircle(xs[n - 1], ys[n - 1], 2.2f, p.fill(Ink.CREAM))
     }
 
-    /** Unmistakable capsule toggle switch (track + sliding knob + LIVE label). Returns its left edge. */
+    /** High-contrast ON/OFF toggle switch labeled LIVE. Returns its leftmost edge (label included). */
     private fun liveSwitch(p: Pane, right: Float, cy: Float, live: Boolean, charging: Boolean, compact: Boolean): Float {
         val accent = if (charging) Ink.CREAM else Ink.ACCENT
         if (compact) {
-            val trackW = 24f
-            val trackH = 12f
+            val trackW = 26f
+            val trackH = 13f
             val trackX = right - trackW
             val trackY = cy - trackH / 2f
-            val thumbR = 3.8f
-            val thumbCx = if (live) right - 6f else trackX + 6f
-            val tint = if (live) accent else p.text2
-            val lblP = p.tp(8f, Ink.a(tint, if (live) 0.96f else 0.78f), 700, spacing = 0.08f)
+            val lblP = p.tp(8f, if (live) accent else Ink.a(p.text2, 0.72f), 700, spacing = 0.08f)
             val lblW = lblP.measureText("LIVE")
-            p.c.drawRoundRect(
-                RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
-                p.fill(Ink.a(tint, if (live) 0.28f else 0.12f)),
-            )
-            p.c.drawRoundRect(
-                RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
-                p.stroke(Ink.a(tint, if (live) 0.72f else 0.44f), 0.9f, shadow = false),
-            )
-            p.c.drawCircle(thumbCx, cy, thumbR, p.fill(if (live) accent else Ink.a(p.text2, 0.78f)))
+            if (live) {
+                p.c.drawRoundRect(
+                    RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                    p.fill(Ink.a(accent, 0.94f)),
+                )
+                p.c.drawCircle(right - 6.5f, cy, 4.4f, p.fill(0x28000000))
+                p.c.drawCircle(right - 6.5f, cy, 4.0f, p.fill(0xFFFFFFFF.toInt()))
+            } else {
+                p.c.drawRoundRect(
+                    RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                    p.fill(0x38000000),
+                )
+                p.c.drawRoundRect(
+                    RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                    p.stroke(Ink.a(p.text2, 0.50f), 1.0f, shadow = false),
+                )
+                p.c.drawCircle(trackX + 6.5f, cy, 3.6f, p.fill(Ink.a(p.text2, 0.76f)))
+            }
             p.text("LIVE", trackX - 4f, cy + lblP.textSize * 0.355f, lblP, Paint.Align.RIGHT)
             val left = trackX - 4f - lblW
             p.hit(left - 6f, 0f, right - left + 12f, cy + 16f, Act.PulseToggleLive)
             return left
         }
 
-        val trackH = 20f
-        val thumbR = 6.5f
+        val trackH = 22f
+        val thumbR = 7.5f
         val thumbPad = 3.5f
-        val lblColor = if (live) accent else Ink.a(p.text2, 0.90f)
-        val lblP = p.tp(9f, lblColor, 700, spacing = 0.06f)
-        val lblW = lblP.measureText("LIVE")
-        val trackW = thumbPad + thumbR * 2f + 4.5f + lblW + 6.5f
+        val stateP = p.tp(9f, if (live) 0xFF0E141E.toInt() else Ink.a(p.text2, 0.88f), 780, spacing = 0.05f)
+        val trackW = max(50f, thumbPad + thumbR * 2f + 4f + stateP.measureText("OFF") + 7f)
         val trackX = right - trackW
         val trackY = cy - trackH / 2f
-        val tint = if (live) accent else p.text2
-        p.c.drawRoundRect(
-            RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
-            p.fill(Ink.a(tint, if (live) (if (p.floating) 0.32f else 0.22f) else (if (p.floating) 0.15f else 0.10f))),
-        )
-        p.c.drawRoundRect(
-            RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
-            p.stroke(Ink.a(tint, if (live) 0.72f else 0.42f), 1.0f, shadow = false),
-        )
-        val thumbCx = if (live) right - thumbPad - thumbR else trackX + thumbPad + thumbR
         if (live) {
-            p.c.drawCircle(thumbCx, cy, thumbR + 1.8f, p.fill(Ink.a(accent, 0.22f)))
-            p.c.drawCircle(thumbCx, cy, thumbR, p.fill(accent))
-            p.text("LIVE", trackX + 7f, cy + lblP.textSize * 0.355f, lblP, Paint.Align.LEFT)
+            p.c.drawRoundRect(
+                RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                p.fill(Ink.a(accent, 0.94f)),
+            )
+            val thumbCx = right - thumbPad - thumbR
+            p.c.drawCircle(thumbCx, cy, thumbR + 0.8f, p.fill(0x28000000))
+            p.c.drawCircle(thumbCx, cy, thumbR, p.fill(0xFFFFFFFF.toInt()))
+            stateP.textAlign = Paint.Align.LEFT
+            p.c.drawText("ON", trackX + 8.5f, cy + stateP.textSize * 0.355f, stateP)
         } else {
-            p.c.drawCircle(thumbCx, cy, thumbR, p.fill(Ink.a(p.text2, 0.74f)))
-            p.text("LIVE", right - 6.5f, cy + lblP.textSize * 0.355f, lblP, Paint.Align.RIGHT)
+            p.c.drawRoundRect(
+                RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                p.fill(0x38000000),
+            )
+            p.c.drawRoundRect(
+                RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                p.stroke(Ink.a(p.text2, 0.50f), 1.1f, shadow = false),
+            )
+            val thumbCx = trackX + thumbPad + thumbR
+            p.c.drawCircle(thumbCx, cy, thumbR - 0.8f, p.fill(Ink.a(p.text2, 0.78f)))
+            p.text("OFF", right - 7f, cy + stateP.textSize * 0.355f, stateP, Paint.Align.RIGHT)
         }
-        return trackX
-    }
 
-    private fun refreshButton(p: Pane, cx: Float, cy: Float, size: Float) {
-        val r = size / 2f
-        p.c.drawCircle(cx, cy, r, p.fill(Ink.a(Ink.ACCENT, if (p.floating) 0.20f else 0.12f)))
-        p.c.drawCircle(cx, cy, r, p.stroke(Ink.a(Ink.ACCENT, 0.32f), 0.8f, shadow = false))
-        val a = 4.5f
-        p.c.drawArc(RectF(cx - a, cy - a, cx + a, cy + a), -35f, 285f, false, p.stroke(Ink.ACCENT, 1.5f, shadow = false))
-        val end = Math.toRadians(250.0)
-        val ex = cx + a * cos(end).toFloat()
-        val ey = cy + a * sin(end).toFloat()
-        val tx = -sin(end).toFloat()
-        val ty = cos(end).toFloat()
-        p.c.drawPath(Path().apply {
-            moveTo(ex + tx * 3.2f, ey + ty * 3.2f)
-            lineTo(ex - ty * 2.6f - tx * 0.7f, ey + tx * 2.6f - ty * 0.7f)
-            lineTo(ex + ty * 2.6f - tx * 0.7f, ey - tx * 2.6f - ty * 0.7f)
-            close()
-        }, p.fill(Ink.ACCENT))
+        val liveLblP = p.tp(9.5f, if (live) accent else Ink.a(p.text2, 0.74f), 680, spacing = 0.08f)
+        val liveRight = trackX - 6f
+        p.text("LIVE", liveRight, cy + liveLblP.textSize * 0.355f, liveLblP, Paint.Align.RIGHT)
+        return liveRight - liveLblP.measureText("LIVE")
     }
 }

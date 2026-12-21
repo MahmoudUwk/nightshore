@@ -134,7 +134,6 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.Alarms -> actionStartActivity(LinkActivity.intent(ctx, "alarms"))
     Act.Flip -> actionRunCallback<FlipCallback>()
     Act.Pulse -> actionStartActivity(PulseActivity.intent(ctx))
-    Act.PulseRefresh -> actionRunCallback<PulseRefreshCallback>()
     Act.PulseToggleLive -> actionRunCallback<PulseToggleLiveCallback>()
     is Act.OpenStory -> actionStartActivity(NewsActivity.intent(ctx, act.link.ifEmpty { null }))
     is Act.OpenEvent -> actionStartActivity(LinkActivity.intent(ctx, "event/${act.id}/${act.begin}/${act.end}/${act.calendarId}"))
@@ -451,12 +450,6 @@ class PowerReceiver : BroadcastReceiver() {
 class RefreshCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         Refresher.kick(context, force = true)
-    }
-}
-
-class PulseRefreshCallback : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        Refresher.redrawPulse(context.applicationContext)
     }
 }
 

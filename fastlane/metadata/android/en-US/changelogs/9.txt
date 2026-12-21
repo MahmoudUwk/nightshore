@@ -1,0 +1,2 @@
+- Made System Pulse's LIVE toggle clearly show ON vs OFF (dark outlined OFF switch with muted knob on the left; solid filled ON switch with dark ON text and white knob on the right).
+- Removed the redundant refresh button from System Pulse.
