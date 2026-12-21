@@ -25,7 +25,7 @@ object AgendaRender {
         p.background()
         if (!data.granted) {
             p.message("Calendar access needed", "Tap to allow")
-            return p.done("Calendar access needed", Act.Settings)
+            return p.done("Calendar access needed", Act.CalendarPermission)
         }
         val fmt = TimeFmt(ctx, TimeFmt.displayZone(ctx))
         val pad = p.pad
@@ -212,7 +212,7 @@ object HeroRender {
         if (!data.granted) {
             p.text("Calendar access", x0, top + 24f, p.tp(12.5f, Ink.TEXT, 520))
             p.text("Tap to allow", x0, top + 41f, p.tp(11f, p.text2))
-            p.hit(divX, 0f, w - divX, h, Act.Settings)
+            p.hit(divX, 0f, w - divX, h, Act.CalendarPermission)
             return p.done("Dashboard", if (wx == null) Act.Refresh else Act.Hourly)
         }
         val next = data.nextUp(now)

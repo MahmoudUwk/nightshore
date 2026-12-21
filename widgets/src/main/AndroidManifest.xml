@@ -54,6 +54,13 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Nightshore.Sheet" />
         <activity
+            android:name=".ui.CalendarPermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true"
+            android:theme="@style/Theme.Nightshore.Sheet" />
+        <activity
             android:name=".ui.LinkActivity"
             android:exported="false"
             android:excludeFromRecents="true"

@@ -1,0 +1,2 @@
+- Tapping "Calendar access needed" on Agenda or Dashboard now opens Android's calendar permission prompt directly (or App Info if permanently denied) instead of the Settings screen.
+- Decluttered Settings copy across all cards for a shorter, calmer, more direct layout.

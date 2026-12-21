@@ -91,6 +91,7 @@ sealed interface Act {
     data object AddEvent : Act
     data object Settings : Act
     data object PickLocation : Act
+    data object CalendarPermission : Act
     data object Alarms : Act
     data object Flip : Act
     data object Pulse : Act

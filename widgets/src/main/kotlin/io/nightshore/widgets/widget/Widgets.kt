@@ -129,6 +129,7 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.Hourly -> actionStartActivity(Intent(ctx, HourlyActivity::class.java).setData(Uri.parse("nightshore://hourly")))
     Act.Settings -> actionStartActivity(Intent(ctx, MainActivity::class.java).setData(Uri.parse("nightshore://settings")))
     Act.PickLocation -> actionStartActivity(Intent(ctx, MainActivity::class.java).setData(Uri.parse("nightshore://settings?focus=location")))
+    Act.CalendarPermission -> actionStartActivity(Intent(ctx, io.nightshore.widgets.ui.CalendarPermissionActivity::class.java).setData(Uri.parse("nightshore://calendar-permission")))
     Act.AddEvent -> actionStartActivity(LinkActivity.intent(ctx, "add"))
     Act.Alarms -> actionStartActivity(LinkActivity.intent(ctx, "alarms"))
     Act.Flip -> actionRunCallback<FlipCallback>()

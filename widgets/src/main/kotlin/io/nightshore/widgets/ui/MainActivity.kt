@@ -177,17 +177,17 @@ class MainActivity : ComponentActivity() {
 private class Entry(val kind: Kind, val name: String, val about: String, val previewHeight: Float, val add: List<Pair<String, Class<*>>>)
 
 private val ENTRIES = listOf(
-    Entry(Kind.WEATHER, "Weather", "Current conditions with a 5-day or hourly row. Expand it taller to automatically reveal a live clock and date header.", 235f,
-        listOf("Add full size" to WeatherReceiver::class.java, "Add one-row strip" to WeatherStripReceiver::class.java)),
-    Entry(Kind.PULSE, "System Pulse", "Live battery, power, temperature, RAM and per-core CPU frequency. Tap to open the live monitor.", 166f,
+    Entry(Kind.WEATHER, "Weather", "Forecast, sparkline or arc. Expand for clock.", 235f,
+        listOf("Add full size" to WeatherReceiver::class.java, "Add strip" to WeatherStripReceiver::class.java)),
+    Entry(Kind.PULSE, "System Pulse", "Battery, power, temp, RAM & CPU.", 166f,
         listOf("Add to home screen" to PulseReceiver::class.java)),
-    Entry(Kind.NEWS, "AI briefing", "Headlines from the HuggingNews Atom feed (just a feed reader). Tap any story to read inside the app.", 225f,
+    Entry(Kind.NEWS, "AI briefing", "HuggingNews feed reader (no AI).", 225f,
         listOf("Add to home screen" to NewsReceiver::class.java)),
-    Entry(Kind.AGENDA, "Agenda", "Next-up countdown and upcoming events from Android\u2019s calendar store. Fills extra height with the rest of the week.", 166f,
+    Entry(Kind.AGENDA, "Agenda", "Upcoming events from Android calendar.", 166f,
         listOf("Add to home screen" to AgendaReceiver::class.java)),
-    Entry(Kind.HERO, "Dashboard", "Weather on the left, your next events on the right.", 166f,
+    Entry(Kind.HERO, "Dashboard", "Weather + next events.", 166f,
         listOf("Add to home screen" to HeroReceiver::class.java)),
-    Entry(Kind.CLOCK, "Clock", "Time, date, day-progress hairline and an optional second time zone.", 80f,
+    Entry(Kind.CLOCK, "Clock", "Time, day progress & second zone.", 80f,
         listOf("Add to home screen" to ClockReceiver::class.java)),
 )
 
@@ -292,7 +292,10 @@ private fun Settings(openLocationToken: Int) {
             rev++
         }
     }
-    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { restyle() }
+    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        prefs.sp.edit().putBoolean("cal_asked", true).apply()
+        restyle()
+    }
 
     LaunchedEffect(Unit) {
         val changed = withContext(Dispatchers.IO) {
@@ -406,7 +409,7 @@ private fun Settings(openLocationToken: Int) {
             if (note.isNotEmpty()) Text(note, color = Ui.cream, fontSize = 12.5.sp, fontFamily = Ui.inter)
         }
 
-        Card("Location, time zone & units") {
+        Card("Location & time") {
             val auto = remember(rev) { prefs.autoLocation }
             val allowed = remember(rev) { has(Manifest.permission.ACCESS_COARSE_LOCATION) }
             val currentCity = remember(rev) { prefs.city }
@@ -415,23 +418,16 @@ private fun Settings(openLocationToken: Int) {
             val activeLabel = when {
                 auto && allowed && !fixName.isNullOrBlank() -> fixName
                 hasCity -> currentCity
-                else -> "Not set yet"
-            }
-
-            if (!hasCity && !(auto && allowed && !fixName.isNullOrBlank())) {
-                Text(
-                    "Choose a city below or allow approximate location so Weather can load your forecast.",
-                    color = Ui.cream, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
-                )
+                else -> "Not set"
             }
 
             ToggleRow(
-                "Follow my location",
+                "Use phone location",
                 when {
-                    !auto -> if (hasCity) "Off. Weather uses $currentCity." else "Off. Search and pick a city below."
-                    !allowed -> "Approximate location is not allowed yet. Allow it below or pick a city."
-                    fixName != null -> "Active: $fixName (approximate location, no background GPS)."
-                    else -> "Enabled. Tap below to grab a one-shot approximate fix, or pick a city."
+                    !auto -> if (hasCity) currentCity else "Off"
+                    !allowed -> "Permission needed"
+                    fixName != null -> fixName
+                    else -> "Tap below to locate"
                 },
                 auto,
             ) { on ->
@@ -446,14 +442,14 @@ private fun Settings(openLocationToken: Int) {
                 }
             }
             if (auto && !allowed) {
-                PillButton("Allow approximate location") { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
+                PillButton("Allow location") { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
             } else if (auto && allowed) {
-                PillButton("Update current location now") { grabFreshLocation() }
+                PillButton("Locate now") { grabFreshLocation() }
             }
-            if (locStatus.isNotEmpty()) Text(locStatus, color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
+            if (locStatus.isNotEmpty()) Text(locStatus, color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
 
             LocationSearchBox(
-                label = "Search city or lat, lon (current: $activeLabel)",
+                label = "City or lat, lon ($activeLabel)",
                 onPickPlace = { place ->
                     prefs.city = place.name; prefs.cityLat = place.lat; prefs.cityLon = place.lon
                     prefs.autoLocation = false; prefs.deviceFix = null
@@ -461,14 +457,14 @@ private fun Settings(openLocationToken: Int) {
                 },
             )
 
-            Label("Time zone (for clock, weather, agenda & timestamps)")
+            Label("Time zone")
             val primaryZone = remember(rev) { prefs.primaryZone }
             val modeIdx = when (primaryZone) {
                 "" -> 0
                 Prefs.ZONE_WEATHER -> 1
                 else -> 2
             }
-            Segmented(listOf("Phone", "Weather city", "Custom"), modeIdx) { idx ->
+            Segmented(listOf("Phone", "City", "Custom"), modeIdx) { idx ->
                 when (idx) {
                     0 -> { prefs.primaryZone = ""; restyle() }
                     1 -> { prefs.primaryZone = Prefs.ZONE_WEATHER; restyle() }
@@ -479,32 +475,35 @@ private fun Settings(openLocationToken: Int) {
             val effectiveOffset = remember(rev) { formatOffset(effectiveZone.rules.getOffset(Instant.now()).totalSeconds) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Active: ${effectiveZone.id.replace('_', ' ')} ($effectiveOffset)",
+                    "${effectiveZone.id.replace('_', ' ')} ($effectiveOffset)",
                     color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "Choose\u2026", color = Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                    "Change", color = Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
                     modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { zonePicker = ZonePickerTarget.PRIMARY }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
 
-            Label("Temperature")
+            Label("Units")
             Segmented(listOf("\u00B0C", "\u00B0F"), if (remember(rev) { prefs.fahrenheit }) 1 else 0) { prefs.fahrenheit = it == 1; refetch() }
         }
 
         Card("Calendars") {
             Text(
-                "Reads Android\u2019s local calendar store only. For Outlook, open Outlook \u2192 Settings \u2192 your account \u2192 enable \u201CSync calendars\u201D.",
-                color = Ui.text2, fontSize = 13.sp, lineHeight = 18.sp, fontFamily = Ui.inter,
+                "Reads Android calendars. Outlook: Settings \u2192 account \u2192 Sync calendars.",
+                color = Ui.text2, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
             )
             if (!remember(rev) { has(Manifest.permission.READ_CALENDAR) }) {
-                PillButton("Allow calendar access") { calendarPermission.launch(Manifest.permission.READ_CALENDAR) }
+                PillButton("Allow calendar") {
+                    prefs.sp.edit().putBoolean("cal_asked", true).apply()
+                    calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                }
             } else {
                 val calendars = remember(rev) { AgendaRepo.calendars(ctx) }
                 val hidden = remember(rev) { prefs.hiddenCalendars }
-                if (calendars.isEmpty()) Text("No synced calendars found yet. Enable \u201CSync calendars\u201D in Outlook or another syncing calendar app, then return.",
-                    color = Ui.cream, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter)
+                if (calendars.isEmpty()) Text("No synced calendars found.",
+                    color = Ui.cream, fontSize = 12.5.sp, fontFamily = Ui.inter)
                 calendars.forEach { cal ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(cal.id !in hidden, role = Role.Checkbox) {
@@ -530,21 +529,21 @@ private fun Settings(openLocationToken: Int) {
 
         Card("Appearance") {
             Label("Colors")
-            Segmented(listOf("Match system", "Nightshore blue"), if (remember(rev) { prefs.matchSystem }) 0 else 1) {
+            Segmented(listOf("System", "Classic"), if (remember(rev) { prefs.matchSystem }) 0 else 1) {
                 prefs.matchSystem = it == 0
                 Ink.load(ctx)
                 Refresher.redrawAsync(ctx)
                 (ctx as? android.app.Activity)?.recreate()
             }
             val alpha = remember(rev) { prefs.glassAlpha }
-            Label("Frosted glass opacity: $alpha%")
+            Label("Glass opacity: $alpha%")
             Slider(
                 value = alpha.toFloat(), onValueChange = { prefs.glassAlpha = it.toInt(); restyle() }, valueRange = 45f..60f,
                 colors = SliderDefaults.colors(thumbColor = Ui.accent, activeTrackColor = Ui.accent, inactiveTrackColor = Ui.surface),
             )
             ToggleRow(
-                "Widget animations",
-                "Subtle pulsing dots, twinkling weather icons, and charging shimmer. Off by default to keep Launcher CPU & GPU near zero.",
+                "Animations",
+                "Off by default to save battery.",
                 remember(rev) { prefs.widgetMotion },
             ) { on ->
                 prefs.widgetMotion = on
@@ -559,29 +558,27 @@ private fun Settings(openLocationToken: Int) {
             val weatherAt = remember(rev) { prefs.weatherAt }
             val newsAt = remember(rev) { NewsRepo.fetchedAt(ctx) }
             val fmt = remember(rev) { TimeFmt(ctx, TimeFmt.displayZone(ctx)) }
-            Text("Nightshore $version  \u00B7  GPL-3.0-or-later", color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium)
+            Text("Nightshore $version \u00B7 GPL-3.0-or-later", color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium)
             Text(
-                "Lightweight, standalone widget suite. No telemetry, no AI, no ads, no accounts, and no payments.\n" +
-                    "Queries two public services (three URLs): api.open-meteo.com & geocoding-api.open-meteo.com (last weather fetch ${if (weatherAt == 0L) "never" else fmt.time(weatherAt)}), " +
-                    "and huggingnews.com/feed.xml (only when AI briefing is placed, last fetch ${if (newsAt == 0L) "never" else fmt.time(newsAt)}).\n" +
-                    "Follow my location uses Android\u2019s built-in Geocoder to name the city. System Pulse runs locally; Calendar reads Android\u2019s local store.",
-                color = Ui.text2, fontSize = 12.5.sp, lineHeight = 18.sp, fontFamily = Ui.inter,
+                "No telemetry, no AI, no ads, no payments.\n" +
+                    "Open-Meteo (${if (weatherAt == 0L) "\u2013" else fmt.time(weatherAt)}) \u00B7 HuggingNews (${if (newsAt == 0L) "\u2013" else fmt.time(newsAt)}, when placed) \u00B7 OS Geocoder (auto-location).",
+                color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
             )
-            PillButton("Refresh everything now") {
-                scope.launch {
-                    Refresher.refresh(ctx, force = true)
-                    rev++
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    PillButton("Refresh now") {
+                        scope.launch {
+                            Refresher.refresh(ctx, force = true)
+                            rev++
+                        }
+                    }
                 }
-            }
-            Text(
-                "Source code on GitHub",
-                color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter,
-                modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button) {
+                Box(Modifier.weight(1f)) {
+                    PillButton("GitHub") {
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MahmoudUwk/nightshore"))) }
                     }
-                    .padding(vertical = 4.dp),
-            )
+                }
+            }
         }
         Spacer(Modifier.height(20.dp))
     }
@@ -613,24 +610,24 @@ private fun ColumnScope.KindOptions(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
-        Label("Forecast row (tapping the row on the widget flips it too)")
+        Label("Forecast")
         Segmented(listOf("5-day", "Hourly"), if (remember(rev) { prefs.hourlyRow }) 1 else 0) { prefs.hourlyRow = it == 1; onChange() }
-        Label("Chart on the full-size widget")
+        Label("Chart")
         Segmented(Detail.entries.map { it.label }, Detail.entries.indexOf(remember(rev) { prefs.detail })) { prefs.detail = Detail.entries[it]; onChange() }
     }
     if (kind == Kind.CLOCK) {
         val primary = remember(rev) { prefs.primaryZone }
         val second = remember(rev) { prefs.secondZone }
-        Label("Primary time zone")
+        Label("Primary zone")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(zoneLabel(primary), color = Ui.text, fontSize = 13.5.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
             Text(
-                "Change\u2026", color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                "Change", color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
                 modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { onOpenZonePicker(ZonePickerTarget.PRIMARY) }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
-        Label("Second time zone")
+        Label("Second zone")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("None", selected = second.isEmpty()) { prefs.secondZone = ""; onChange() }
             QUICK_ZONES.forEach { (id, label) -> Chip(label, selected = id == second) { prefs.secondZone = id; onChange() } }
@@ -641,18 +638,15 @@ private fun ColumnScope.KindOptions(
     }
     if (kind == Kind.NEWS) {
         val count = remember(rev) { NewsRepo.load(ctx).size }
-        Text(if (count == 0) "No stories loaded yet." else "$count stories loaded. New ones are fetched every 3 hours while the widget is placed.",
-            color = Ui.text2, fontSize = 12.5.sp, lineHeight = 18.sp, fontFamily = Ui.inter)
-        PillButton("Read the news") { ctx.startActivity(NewsActivity.intent(ctx)) }
+        Text(if (count == 0) "No stories loaded." else "$count stories \u00B7 updates every 3 h.",
+            color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
+        PillButton("Open reader") { ctx.startActivity(NewsActivity.intent(ctx)) }
     }
     if (kind == Kind.PULSE) {
-        Text("Tracks battery, wattage, temperature, RAM and per-core CPU frequencies right on your device, with zero extra permissions.",
-            color = Ui.text2, fontSize = 12.5.sp, lineHeight = 18.sp, fontFamily = Ui.inter)
         PillButton("Open live monitor") { ctx.startActivity(PulseActivity.intent(ctx)) }
     }
     if (kind == Kind.AGENDA || kind == Kind.HERO) {
-        Text("Shows the calendars ticked under Calendars below.",
-            color = Ui.text2, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter)
+        Text("Uses ticked calendars below.", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
     }
 }
 
@@ -743,10 +737,10 @@ private fun LocationPickerDialog(
                     modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onDismiss).padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
-            Text("Type a city, town, or latitude, longitude — or use your phone\u2019s approximate location.",
-                color = Ui.text2, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter)
+            Text("City, postal name, or lat, lon.",
+                color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
             LocationSearchBox(label = "City or lat, lon ($currentLabel)", autoFocus = true, onPickPlace = onPickPlace)
-            PillButton("Use approximate phone location", onClick = onUseDevice)
+            PillButton("Use phone location", onClick = onUseDevice)
         }
     }
 }
@@ -897,11 +891,9 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
 
     Card("Wallpaper") {
         Text(
-            "Set any image (\u226425 MB) or video (\u2264100 MB, \u226460 s) using Android\u2019s photo picker \u2014 no storage permissions needed. " +
-                "Audio is always stripped from videos so nothing runs idly, and playback stops whenever the home screen is hidden.",
-            color = Ui.text2, fontSize = 12.5.sp, lineHeight = 18.sp, fontFamily = Ui.inter,
+            "Image (\u226425 MB) or video (\u2264100 MB, \u226460 s). Audio stripped; stops when hidden.",
+            color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
         )
-        Label("Apply image to")
         Segmented(listOf("Home", "Lock", "Both"), targetIdx) { targetIdx = it }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.weight(1f)) {

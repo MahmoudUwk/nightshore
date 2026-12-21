@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-21)
+- Tapping **Calendar access needed** on Agenda or Dashboard now opens Android's native `READ_CALENDAR` permission prompt directly (via `CalendarPermissionActivity`, falling back to App Info if permanently denied) and redraws widgets immediately when granted.
+- Simplified and shortened text across all Settings cards, widget descriptions, and dialogs.
+
 ## 0.1.1 (2026-12-21)
 - Tapping a Weather or Dashboard widget before a location is set now opens an auto-focused **Set weather location** dialog immediately (live debounced search + **Use approximate phone location** button).
 - Added manual `lat, lon` coordinate entry (e.g., `51.50, -0.12`) alongside city/town search, plus a direct **Set location / Change** button inside the Weather widget card.
