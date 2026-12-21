@@ -1,0 +1,1 @@
+Lightweight, ad-free Android widget suite with dynamic colors and no telemetry

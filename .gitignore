@@ -1,0 +1,18 @@
+# build output and local machine state
+.gradle/
+.kotlin/
+build/
+local.properties
+keystore.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+node_modules/
+
+# temporary screenshots and generated renders
+out/
+screenshots_tmp/
+current_screen.png
+*.exr

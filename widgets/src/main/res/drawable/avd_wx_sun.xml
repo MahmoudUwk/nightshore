@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="32dp"
+            android:height="32dp"
+            android:viewportWidth="32"
+            android:viewportHeight="32">
+            <group android:name="corona" android:pivotX="16" android:pivotY="16">
+                <path
+                    android:pathData="M16,1.6 L16,5.0 M16,27.0 L16,30.4 M1.6,16 L5.0,16 M27.0,16 L30.4,16 M5.8,5.8 L8.2,8.2 M23.8,23.8 L26.2,26.2 M26.2,5.8 L23.8,8.2 M8.2,23.8 L5.8,26.2"
+                    android:strokeWidth="1.7"
+                    android:strokeColor="#FFFFFFFF"
+                    android:strokeAlpha="0.82"
+                    android:strokeLineCap="round" />
+            </group>
+            <group android:name="halo" android:pivotX="16" android:pivotY="16">
+                <path
+                    android:name="halo_p"
+                    android:pathData="M16,6.5 A9.5,9.5 0 1,1 15.99,6.5 Z"
+                    android:strokeWidth="1.2"
+                    android:strokeColor="#FFFFFFFF"
+                    android:strokeAlpha="0.4" />
+            </group>
+        </vector>
+    </aapt:attr>
+
+    <target android:name="corona">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="rotation" android:duration="16000" android:valueFrom="0" android:valueTo="360" android:repeatCount="infinite" android:repeatMode="restart" android:interpolator="@android:interpolator/linear" />
+        </aapt:attr>
+    </target>
+    <target android:name="halo">
+        <aapt:attr name="android:animation">
+            <set android:ordering="together">
+                <objectAnimator android:propertyName="scaleX" android:duration="2000" android:valueFrom="0.88" android:valueTo="1.12" android:repeatCount="infinite" android:repeatMode="reverse" />
+                <objectAnimator android:propertyName="scaleY" android:duration="2000" android:valueFrom="0.88" android:valueTo="1.12" android:repeatCount="infinite" android:repeatMode="reverse" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="halo_p">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="strokeAlpha" android:duration="2000" android:valueFrom="0.18" android:valueTo="0.65" android:repeatCount="infinite" android:repeatMode="reverse" />
+        </aapt:attr>
+    </target>
+</animated-vector>

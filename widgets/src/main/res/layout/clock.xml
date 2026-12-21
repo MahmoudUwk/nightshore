@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Native TextClock: the launcher ticks it, the app never wakes for the time. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/clock_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="12dp">
+
+    <TextClock
+        android:id="@+id/clock_time"
+        style="@style/ClockText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/outfit"
+        android:fontVariationSettings="'wght' 300"
+        android:format12Hour="h:mm"
+        android:format24Hour="H:mm"
+        android:textColor="@color/text"
+        android:textSize="40sp" />
+
+    <TextClock
+        android:id="@+id/clock_ampm"
+        style="@style/ClockText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="5dp"
+        android:layout_marginTop="7dp"
+        android:fontFamily="@font/inter"
+        android:fontVariationSettings="'wght' 600"
+        android:format12Hour="a"
+        android:format24Hour=""
+        android:letterSpacing="0.08"
+        android:textAllCaps="true"
+        android:textColor="@color/accent"
+        android:textSize="11sp" />
+
+    <!-- Spacer: RemoteViews only inflates a short allow-list of classes, and Space is not on it. -->
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:orientation="vertical">
+
+        <TextClock
+            android:id="@+id/clock_date"
+            style="@style/ClockText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/inter"
+            android:fontVariationSettings="'wght' 600"
+            android:format12Hour="EEE d MMM"
+            android:format24Hour="EEE d MMM"
+            android:letterSpacing="0.14"
+            android:textAllCaps="true"
+            android:textColor="@color/accent"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/clock_tz_row"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/clock_tz_label"
+                style="@style/ClockText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/inter"
+                android:fontVariationSettings="'wght' 500"
+                android:letterSpacing="0.06"
+                android:textAllCaps="true"
+                android:textColor="#B4C0D2"
+                android:textSize="11.5sp" />
+
+            <TextClock
+                android:id="@+id/clock_tz_time"
+                style="@style/ClockText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="@font/inter"
+                android:fontVariationSettings="'wght' 500"
+                android:format12Hour="h:mm a"
+                android:format24Hour="H:mm"
+                android:textColor="@color/text"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

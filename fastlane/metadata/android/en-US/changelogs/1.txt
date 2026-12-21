@@ -1,0 +1,4 @@
+Initial public release of Nightshore (GPL-3.0-or-later).
+- Weather & Weather strip, Clock (with searchable IANA time zones), System Pulse, AI briefing (HuggingNews Atom feed reader), Agenda, and Dashboard widgets.
+- Custom image or video wallpaper picker (no storage permissions); audio is always stripped from videos, playback runs in an isolated :wallpaper process, stops when hidden, and pauses in Battery Saver.
+- No telemetry, no AI, no ads, no accounts, no payments, and no bundled media.

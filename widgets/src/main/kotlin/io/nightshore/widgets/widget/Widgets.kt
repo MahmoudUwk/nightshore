@@ -1,0 +1,601 @@
+package io.nightshore.widgets.widget
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.net.Uri
+import android.util.Log
+import android.util.TypedValue
+import android.view.View
+import android.widget.RemoteViews
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
+import androidx.glance.LocalSize
+import androidx.glance.action.Action
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.AndroidRemoteViews
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.itemsIndexed
+import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.background
+import androidx.glance.currentState
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
+import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.layout.width
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import io.nightshore.widgets.R
+import io.nightshore.widgets.data.AgendaData
+import io.nightshore.widgets.data.AgendaRepo
+import io.nightshore.widgets.data.Kind
+import io.nightshore.widgets.data.NewsRepo
+import io.nightshore.widgets.data.Prefs
+import io.nightshore.widgets.data.PulseRepo
+import io.nightshore.widgets.data.Style
+import io.nightshore.widgets.data.TAG
+import io.nightshore.widgets.data.TimeFmt
+import io.nightshore.widgets.data.WeatherRepo
+import io.nightshore.widgets.render.Act
+import io.nightshore.widgets.render.AgendaRender
+import io.nightshore.widgets.render.ClockBand
+import io.nightshore.widgets.render.ClockRender
+import io.nightshore.widgets.render.Fx
+import io.nightshore.widgets.render.FxKind
+import io.nightshore.widgets.render.HeroRender
+import io.nightshore.widgets.render.Ink
+import io.nightshore.widgets.render.NewsList
+import io.nightshore.widgets.render.NewsRender
+import io.nightshore.widgets.render.PulseRender
+import io.nightshore.widgets.render.Rendered
+import io.nightshore.widgets.render.WeatherRender
+import io.nightshore.widgets.ui.HourlyActivity
+import io.nightshore.widgets.ui.LinkActivity
+import io.nightshore.widgets.ui.MainActivity
+import io.nightshore.widgets.ui.NewsActivity
+import io.nightshore.widgets.ui.PulseActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+/** Bumped in each widget's Glance state to make it redraw from the latest data and settings. */
+private val TICK = longPreferencesKey("tick")
+
+object Renderer {
+    /** [static] is for previews: anything normally drawn live by the launcher is baked into the bitmap. */
+    fun render(
+        ctx: Context, kind: Kind, w: Float, h: Float,
+        now: Long = System.currentTimeMillis(), static: Boolean = false, stripPreferred: Boolean = false,
+    ): Rendered {
+        val prefs = Prefs(ctx)
+        val style = prefs.style(kind)
+        return when (kind) {
+            Kind.WEATHER -> WeatherRender.render(ctx, w, h, style, WeatherRepo.load(ctx), Refresher.busy, prefs.detail, now, stripPreferred = stripPreferred, static = static)
+            Kind.AGENDA -> AgendaRender.render(ctx, w, h, style, AgendaRepo.load(ctx, now), now)
+            Kind.HERO -> HeroRender.render(ctx, w, h, style, WeatherRepo.load(ctx), AgendaRepo.load(ctx, now), Refresher.busy, now)
+            Kind.CLOCK -> ClockRender.render(ctx, w, h, style, WeatherRepo.load(ctx), now, static = static)
+            Kind.NEWS -> NewsRender.render(ctx, w, h, style, NewsRepo.load(ctx), NewsRepo.fetchedAt(ctx), Refresher.busy, now, static)
+            Kind.PULSE -> PulseRender.render(ctx, w, h, style, PulseRepo.sample(ctx, recordHistory = !static))
+        }
+    }
+}
+
+fun toAction(ctx: Context, act: Act): Action = when (act) {
+    Act.Refresh -> actionRunCallback<RefreshCallback>()
+    Act.Hourly -> actionStartActivity(Intent(ctx, HourlyActivity::class.java).setData(Uri.parse("nightshore://hourly")))
+    Act.Settings -> actionStartActivity(Intent(ctx, MainActivity::class.java).setData(Uri.parse("nightshore://settings")))
+    Act.AddEvent -> actionStartActivity(LinkActivity.intent(ctx, "add"))
+    Act.Alarms -> actionStartActivity(LinkActivity.intent(ctx, "alarms"))
+    Act.Flip -> actionRunCallback<FlipCallback>()
+    Act.Pulse -> actionStartActivity(PulseActivity.intent(ctx))
+    Act.PulseRefresh -> actionRunCallback<PulseRefreshCallback>()
+    is Act.OpenStory -> actionStartActivity(NewsActivity.intent(ctx, act.link.ifEmpty { null }))
+    is Act.OpenEvent -> actionStartActivity(LinkActivity.intent(ctx, "event/${act.id}/${act.begin}/${act.end}/${act.calendarId}"))
+}
+
+/** Native AnimatedVectorDrawable micro-motion layer driven by launcher ProgressBars (zero wake-ups). */
+@Composable
+private fun FxOverlays(ctx: Context, fx: List<Fx>) {
+    fx.take(4).forEach { f ->
+        Box(GlanceModifier.fillMaxSize().padding(start = f.x.dp, top = f.y.dp)) {
+            Box(GlanceModifier.size(f.w.dp, f.h.dp)) {
+                AndroidRemoteViews(fxViews(ctx, f), GlanceModifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+private fun fxViews(ctx: Context, f: Fx): RemoteViews {
+    val layout = when (f.kind) {
+        FxKind.BEACON -> R.layout.fx_beacon
+        FxKind.SHIMMER -> R.layout.fx_shimmer
+        FxKind.WX_SUN -> R.layout.fx_wx_sun
+        FxKind.WX_STARS -> R.layout.fx_wx_stars
+        FxKind.WX_RAIN -> R.layout.fx_wx_rain
+        FxKind.WX_SNOW -> R.layout.fx_wx_snow
+    }
+    return RemoteViews(ctx.packageName, layout).apply {
+        setColorStateList(R.id.fx_view, "setIndeterminateTintList", ColorStateList.valueOf(f.color))
+    }
+}
+
+/** The rendered bitmap, animated vector overlays, live TextClock views, and invisible tap targets. */
+@Composable
+private fun Layers(r: Rendered, middle: (@Composable () -> Unit)? = null) {
+    val ctx = LocalContext.current
+    Box(GlanceModifier.fillMaxSize()) {
+        Image(
+            provider = ImageProvider(r.bitmap),
+            contentDescription = r.description,
+            contentScale = ContentScale.FillBounds,
+            modifier = GlanceModifier.fillMaxSize().clickable(toAction(ctx, r.base)),
+        )
+        FxOverlays(ctx, r.fx)
+        r.clockBand?.let { band ->
+            Box(GlanceModifier.fillMaxSize().padding(start = band.x.dp, top = band.top.dp)) {
+                Box(GlanceModifier.size(band.w.dp, band.h.dp)) {
+                    AndroidRemoteViews(weatherClockViews(ctx, band), GlanceModifier.fillMaxSize())
+                }
+            }
+        }
+        middle?.invoke()
+        r.hits.take(9).forEach { h ->
+            Box(GlanceModifier.fillMaxSize().padding(start = h.x.dp, top = h.y.dp)) {
+                Box(GlanceModifier.size(h.w.dp, h.h.dp).clickable(toAction(ctx, h.act))) {}
+            }
+        }
+    }
+}
+
+/**
+ * Editorial AI briefing widget: spotlighted top story with a Saturn-cream accent rail, followed by
+ * clean, airy hairline-separated headlines sized for comfortable scanning.
+ */
+@Composable
+private fun NewsLayers(r: Rendered, list: NewsList) {
+    val ctx = LocalContext.current
+    val prefs = Prefs(ctx)
+    val style = prefs.style(Kind.NEWS)
+    val floating = style != Style.GLASS
+    val ink = ColorProvider(Color(Ink.TEXT))
+    val dim = ColorProvider(Color(if (floating) Ink.TEXT2_BRIGHT else Ink.TEXT2))
+    val leadBg = ColorProvider(Color(Ink.a(Ink.ACCENT, if (floating) 0.18f else 0.12f)))
+    val hairline = ColorProvider(Color(Ink.a(Ink.ACCENT, 0.14f)))
+
+    // Native Glance card surface saves ~11.5 MB of RemoteViews bitmap RAM compared to a full-height bitmap.
+    val rootMod = when (style) {
+        Style.GLASS -> GlanceModifier.fillMaxSize().cornerRadius(24.dp)
+            .background(ColorProvider(Color(Ink.a(Ink.SURFACE, prefs.glassAlpha / 100f))))
+        Style.OUTLINE -> GlanceModifier.fillMaxSize().cornerRadius(24.dp)
+            .background(ColorProvider(Color(0x1A0B1220)))
+        Style.TRANSPARENT -> GlanceModifier.fillMaxSize()
+    }
+
+    Box(rootMod.clickable(toAction(ctx, r.base))) {
+        Image(
+            provider = ImageProvider(r.bitmap), contentDescription = r.description, contentScale = ContentScale.FillBounds,
+            modifier = GlanceModifier.fillMaxWidth().height(list.headerH.dp),
+        )
+        FxOverlays(ctx, r.fx)
+        Box(GlanceModifier.fillMaxSize().padding(start = list.side.dp, end = list.side.dp, top = list.top.dp, bottom = list.bottom.dp)) {
+            LazyColumn(GlanceModifier.fillMaxSize()) {
+                itemsIndexed(list.items, itemId = { _, it -> it.link.hashCode().toLong() }) { index, item ->
+                    val tag = NewsRender.tagOf(item, index)
+                    val tagInk = ColorProvider(Color(tag.color))
+                    val titleLines = ((item.title.length + 26) / 28).coerceIn(1, 3)
+                    if (index == 0) {
+                        val stripeH = (titleLines * 22 + (if (item.summary.isNotEmpty()) 54 else 20)).dp
+                        // Featured Top Story spotlight card
+                        Column(GlanceModifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                            Row(
+                                GlanceModifier
+                                    .fillMaxWidth()
+                                    .cornerRadius(16.dp)
+                                    .background(leadBg)
+                                    .clickable(toAction(ctx, Act.OpenStory(item.link)))
+                                    .padding(start = 7.dp, end = 12.dp, top = 11.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(
+                                    GlanceModifier
+                                        .padding(top = 2.dp)
+                                        .width(3.5.dp)
+                                        .height(stripeH)
+                                        .cornerRadius(2.dp)
+                                        .background(tagInk),
+                                ) {}
+                                Spacer(GlanceModifier.width(10.dp))
+                                Column(GlanceModifier.defaultWeight()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            tag.label,
+                                            style = TextStyle(color = tagInk, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                        )
+                                        Text(
+                                            "  \u00B7  ${NewsRender.readMeta(item, list.now)}",
+                                            style = TextStyle(color = dim, fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                                        )
+                                    }
+                                    Spacer(GlanceModifier.height(4.dp))
+                                    Text(
+                                        item.title,
+                                        maxLines = 3,
+                                        style = TextStyle(color = ink, fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                                    )
+                                    if (item.summary.isNotEmpty()) {
+                                        Spacer(GlanceModifier.height(5.dp))
+                                        Text(
+                                            item.summary.take(220),
+                                            maxLines = 2,
+                                            style = TextStyle(color = dim, fontSize = 12.5.sp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val stripeH = (titleLines * 20 + 18).dp
+                        // Airy editorial headline row with its own colored vertical stripe & category label
+                        Column(
+                            GlanceModifier
+                                .fillMaxWidth()
+                                .clickable(toAction(ctx, Act.OpenStory(item.link))),
+                        ) {
+                            if (index > 1) {
+                                Box(GlanceModifier.fillMaxWidth().height(1.dp).background(hairline)) {}
+                            }
+                            Row(
+                                GlanceModifier
+                                    .fillMaxWidth()
+                                    .padding(start = 2.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(
+                                    GlanceModifier
+                                        .padding(top = 2.dp)
+                                        .width(3.5.dp)
+                                        .height(stripeH)
+                                        .cornerRadius(2.dp)
+                                        .background(tagInk),
+                                ) {}
+                                Spacer(GlanceModifier.width(10.dp))
+                                Column(GlanceModifier.defaultWeight()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            tag.label,
+                                            style = TextStyle(color = tagInk, fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                        )
+                                        Text(
+                                            "  \u00B7  ${NewsRender.readMeta(item, list.now)}",
+                                            style = TextStyle(color = dim, fontSize = 10.5.sp),
+                                        )
+                                    }
+                                    Spacer(GlanceModifier.height(3.dp))
+                                    Text(
+                                        item.title,
+                                        maxLines = 3,
+                                        style = TextStyle(color = ink, fontSize = 15.5.sp, fontWeight = FontWeight.Medium),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        r.hits.take(8).forEach { h ->
+            Box(GlanceModifier.fillMaxSize().padding(start = h.x.dp, top = h.y.dp)) {
+                Box(GlanceModifier.size(h.w.dp, h.h.dp).clickable(toAction(ctx, h.act))) {}
+            }
+        }
+    }
+}
+
+abstract class CanvasWidget(private val kind: Kind, private val stripPreferred: Boolean = false) : GlanceAppWidget() {
+    override val sizeMode: SizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        provideContent {
+            val tick = currentState(TICK) ?: 0L
+            val size = LocalSize.current
+            val ctx = LocalContext.current
+            val r = remember(tick, size) { Renderer.render(ctx, kind, size.width.value, size.height.value, stripPreferred = stripPreferred) }
+            val list = r.list
+            when {
+                list != null -> NewsLayers(r, list)
+                kind == Kind.CLOCK -> {
+                    val primary = TimeFmt.overrideZoneId(ctx)
+                    val second = Prefs(ctx).secondZone
+                    Layers(r) { AndroidRemoteViews(clockViews(ctx, primary, second), GlanceModifier.fillMaxSize()) }
+                }
+                else -> Layers(r)
+            }
+        }
+    }
+}
+
+private fun weatherClockViews(ctx: Context, band: ClockBand): RemoteViews = RemoteViews(ctx.packageName, R.layout.weather_clock).apply {
+    val floating = Prefs(ctx).style(Kind.WEATHER) != Style.GLASS
+    setTextColor(R.id.wclock_time, Ink.TEXT)
+    setTextViewTextSize(R.id.wclock_time, TypedValue.COMPLEX_UNIT_DIP, band.timeSize)
+    setTextColor(R.id.wclock_ampm, Ink.ACCENT)
+    setTextColor(R.id.wclock_date, Ink.ACCENT)
+    setTextColor(R.id.wclock_sub, if (floating) Ink.TEXT2_BRIGHT else Ink.TEXT2)
+    if (band.zoneId.isNotEmpty()) {
+        setString(R.id.wclock_time, "setTimeZone", band.zoneId)
+        setString(R.id.wclock_ampm, "setTimeZone", band.zoneId)
+        setString(R.id.wclock_date, "setTimeZone", band.zoneId)
+    }
+    if (band.sub.isNotEmpty()) {
+        setViewVisibility(R.id.wclock_sub, View.VISIBLE)
+        setTextViewText(R.id.wclock_sub, band.sub)
+    } else {
+        setViewVisibility(R.id.wclock_sub, View.GONE)
+    }
+}
+
+private fun clockViews(ctx: Context, primaryZone: String, secondZone: String): RemoteViews = RemoteViews(ctx.packageName, R.layout.clock).apply {
+    setTextColor(R.id.clock_time, Ink.TEXT)
+    setTextColor(R.id.clock_ampm, Ink.ACCENT)
+    setTextColor(R.id.clock_date, Ink.ACCENT)
+    setTextColor(R.id.clock_tz_label, Ink.TEXT2_BRIGHT)
+    setTextColor(R.id.clock_tz_time, Ink.TEXT)
+    if (primaryZone.isNotEmpty()) {
+        setString(R.id.clock_time, "setTimeZone", primaryZone)
+        setString(R.id.clock_ampm, "setTimeZone", primaryZone)
+        setString(R.id.clock_date, "setTimeZone", primaryZone)
+    }
+    if (secondZone.isNotEmpty()) {
+        setViewVisibility(R.id.clock_tz_row, View.VISIBLE)
+        setString(R.id.clock_tz_time, "setTimeZone", secondZone)
+        setTextViewText(R.id.clock_tz_label, secondZone.substringAfterLast('/').replace('_', ' '))
+    }
+}
+
+class WeatherStripWidget : CanvasWidget(Kind.WEATHER, stripPreferred = true)
+class WeatherWidget : CanvasWidget(Kind.WEATHER, stripPreferred = false)
+class AgendaWidget : CanvasWidget(Kind.AGENDA)
+class HeroWidget : CanvasWidget(Kind.HERO)
+class ClockWidget : CanvasWidget(Kind.CLOCK)
+class NewsWidget : CanvasWidget(Kind.NEWS)
+class PulseWidget : CanvasWidget(Kind.PULSE)
+
+abstract class BaseReceiver(override val glanceAppWidget: GlanceAppWidget) : GlanceAppWidgetReceiver() {
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        Refresher.schedule(context)
+        Refresher.kick(context, force = false)
+    }
+}
+
+class WeatherStripReceiver : BaseReceiver(WeatherStripWidget())
+class WeatherReceiver : BaseReceiver(WeatherWidget())
+class AgendaReceiver : BaseReceiver(AgendaWidget())
+class HeroReceiver : BaseReceiver(HeroWidget())
+class ClockReceiver : BaseReceiver(ClockWidget())
+class NewsReceiver : BaseReceiver(NewsWidget())
+class PulseReceiver : BaseReceiver(PulseWidget())
+
+/** Updates the System Pulse widget immediately when the charger is plugged in or removed. */
+class PowerReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        Refresher.scope.launch {
+            try {
+                if (GlanceAppWidgetManager(app).getGlanceIds(PulseWidget::class.java).isNotEmpty()) {
+                    Refresher.redrawPulse(app)
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+class RefreshCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        Refresher.kick(context, force = true)
+    }
+}
+
+class PulseRefreshCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        Refresher.redrawPulse(context.applicationContext)
+    }
+}
+
+/** Tapping a compact forecast row flips it between the 5-day and the hourly view. */
+class FlipCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val prefs = Prefs(context)
+        prefs.hourlyRow = !prefs.hourlyRow
+        Refresher.redraw(context)
+    }
+}
+
+class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        Refresher.refresh(applicationContext, inputData.getBoolean("force", false), fromMinuteTick = tags.contains("minute"))
+        if (tags.contains("observer")) Refresher.observeCalendar(applicationContext, append = true)
+        return Result.success()
+    }
+}
+
+object Refresher {
+    /** True while a user-requested refresh is in flight; widgets show "Updating…". */
+    @Volatile var busy = false
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val widgets: List<GlanceAppWidget> by lazy {
+        listOf(
+            WeatherStripWidget(), WeatherWidget(), AgendaWidget(), HeroWidget(),
+            ClockWidget(), NewsWidget(), PulseWidget(),
+        )
+    }
+
+    /** Periodic refresh every 15 min (WorkManager's floor) plus a wake-up whenever a calendar syncs. */
+    fun schedule(ctx: Context) {
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+            "periodic", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<RefreshWorker>(15, TimeUnit.MINUTES).build(),
+        )
+        observeCalendar(ctx, append = false)
+    }
+
+    fun observeCalendar(ctx: Context, append: Boolean) {
+        val req = OneTimeWorkRequestBuilder<RefreshWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .addContentUriTrigger(android.provider.CalendarContract.CONTENT_URI, true)
+                    .setTriggerContentUpdateDelay(2, TimeUnit.SECONDS)
+                    .setTriggerContentMaxDelay(20, TimeUnit.SECONDS)
+                    .build(),
+            )
+            .addTag("observer").build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            "observer", if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, req,
+        )
+    }
+
+    /** Tap-to-refresh and settings changes: redraw at once, then fetch in an expedited job. */
+    fun kick(ctx: Context, force: Boolean) {
+        val app = ctx.applicationContext
+        if (force) {
+            busy = true
+            scope.launch { redraw(app) }
+        }
+        WorkManager.getInstance(app).enqueueUniqueWork(
+            "kick", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<RefreshWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setInputData(workDataOf("force" to force)).build(),
+        )
+    }
+
+    suspend fun refresh(ctx: Context, force: Boolean, fromMinuteTick: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!fromMinuteTick) {
+            try {
+                WeatherRepo.refresh(ctx, if (force) 60_000L else 25 * 60_000L)
+            } catch (e: Exception) {
+                Log.w(TAG, "Open-Meteo fetch failed: $e")
+            }
+        }
+        // Headlines: only while a news widget is placed; every 3 hours, or at once on a tap.
+        if (!fromMinuteTick && GlanceAppWidgetManager(ctx).getGlanceIds(NewsWidget::class.java).isNotEmpty()) {
+            try {
+                NewsRepo.refresh(ctx, if (force) 60_000L else 3 * 3_600_000L)
+            } catch (e: Exception) {
+                Log.w(TAG, "HuggingNews fetch failed: $e")
+            }
+        }
+        busy = false
+        val agenda = AgendaRepo.load(ctx)
+        // Counts only: event titles never go to the system log.
+        Log.i(TAG, "CalendarContract: granted=${agenda.granted} soon=${agenda.events.size} " +
+            "video=${agenda.events.count { it.video }} later=${agenda.later != null}")
+        redraw(ctx)
+        scheduleEdge(ctx, agenda, fromMinuteTick)
+    }
+
+    suspend fun redrawPulse(ctx: Context) {
+        Ink.load(ctx)
+        val mgr = GlanceAppWidgetManager(ctx)
+        val w = PulseWidget()
+        for (id in mgr.getGlanceIds(PulseWidget::class.java)) {
+            runCatching {
+                updateAppWidgetState(ctx, id) { it[TICK] = System.nanoTime() }
+                w.update(ctx, id)
+            }.onFailure { Log.w(TAG, "redraw failed for PulseWidget", it) }
+        }
+    }
+
+    suspend fun redraw(ctx: Context) {
+        Ink.load(ctx)
+        val mgr = GlanceAppWidgetManager(ctx)
+        for (w in widgets) {
+            for (id in mgr.getGlanceIds(w.javaClass)) {
+                runCatching {
+                    updateAppWidgetState(ctx, id) { it[TICK] = System.nanoTime() }
+                    w.update(ctx, id)
+                }.onFailure { Log.w(TAG, "redraw failed for ${w.javaClass.simpleName}", it) }
+            }
+        }
+        // Remember which palette the widgets now wear, so a change made while the app was not running is caught.
+        Prefs(ctx).sp.edit().putInt("seed_drawn", Ink.seed).apply()
+    }
+
+    fun redrawAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        scope.launch { redraw(app) }
+    }
+
+    /**
+     * Keeps the countdown honest between the 15-minute runs: ticks each minute while the next event is under
+     * an hour away, and wakes once at the moment an event ends or crosses the one-hour mark.
+     */
+    private fun scheduleEdge(ctx: Context, agenda: AgendaData, fromMinuteTick: Boolean) {
+        val now = System.currentTimeMillis()
+        val timed = agenda.events.filter { !it.allDay }
+        val soon = timed.any { it.begin > now && it.begin - now <= 61 * 60_000L }
+        val delay: Long? = if (soon) {
+            60_000L - now % 60_000L + 500L
+        } else {
+            val edges = timed.flatMap { listOf(it.end, it.begin - 60 * 60_000L, it.begin) }.filter { it > now && it - now < 16 * 60_000L }
+            edges.minOrNull()?.let { it - now + 500L }
+        }
+        val wm = WorkManager.getInstance(ctx)
+        if (delay == null) {
+            if (!fromMinuteTick) wm.cancelUniqueWork("minute")
+            return
+        }
+        wm.enqueueUniqueWork(
+            "minute", if (fromMinuteTick) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<RefreshWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).addTag("minute").build(),
+        )
+    }
+}

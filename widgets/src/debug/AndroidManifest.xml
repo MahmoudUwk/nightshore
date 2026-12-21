@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- Debug only: `adb shell am broadcast -n io.nightshore.widgets/.PreviewReceiver` refreshes data
+             and writes every widget as a PNG into files/preview (pull with run-as). -->
+        <!-- Debug only: lets `adb shell am start` open the hourly sheet for screenshots. -->
+        <activity android:name=".ui.HourlyActivity" android:exported="true" tools:replace="android:exported" />
+        <activity android:name=".ui.NewsActivity" android:exported="true" tools:replace="android:exported" />
+        <receiver android:name=".PreviewReceiver" android:exported="true" />
+    </application>
+</manifest>

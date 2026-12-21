@@ -1,0 +1,22 @@
+Nightshore is a lightweight, standalone Android home-screen widget suite with dynamic Material You colors and Inter/Outfit typography.
+
+Privacy and simplicity:
+- No telemetry, analytics, crash reporters, or trackers
+- No AI models or AI APIs anywhere in the app
+- No ads, accounts, subscriptions, or payments
+- Standalone: no dependency on any other installed app
+- No bundled media; widget animations are off by default
+
+Widgets:
+- Weather & Weather strip: Current conditions, feels-like or rain/snow heads-up, 5-day or hourly row (tap to flip), sparkline or daylight/moon arc, and an automatic live clock header when expanded taller.
+- Clock: Native TextClock, date, day-progress hairline with sunrise/sunset ticks, and an optional second time zone (searchable IANA picker).
+- System Pulse: Battery, charging power, temperature, RAM, and per-core CPU frequency read 100% locally with zero extra permissions.
+- AI briefing: Headlines from the public HuggingNews Atom feed with an in-app reader (fetched only while placed; no AI runs in the app).
+- Agenda: Next-up countdown and events from Android's local calendar store (enable "Sync calendars" in Outlook if you use Outlook).
+- Dashboard: Weather and upcoming events side by side.
+- Custom Wallpaper: Set any image or video via Android's Photo Picker (zero storage permissions). Audio tracks are always stripped from videos; playback runs in an isolated process, stops when hidden, and pauses in Battery Saver.
+
+Network services queried (three URLs across two services):
+- Open-Meteo (api.open-meteo.com & geocoding-api.open-meteo.com) for forecasts and city search.
+- HuggingNews (huggingnews.com/feed.xml) only while the AI briefing widget is placed.
+- Android's built-in Geocoder names the city only when Follow my location is enabled.

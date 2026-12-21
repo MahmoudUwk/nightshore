@@ -1,0 +1,7 @@
+# Changelog
+
+## 0.1.0 (2026-12-21)
+- Initial public release under **GPL-3.0-or-later**.
+- **Widgets**: Weather & Weather strip (with auto-expanding live clock header), Clock (primary + searchable second IANA time zone), System Pulse (local battery, power, temperature, RAM, and per-core CPU frequency), AI briefing (HuggingNews Atom feed reader with in-app reading sheet), Agenda, and Dashboard.
+- **Custom image & video wallpaper**: Pick any image (<=25 MB) for Home/Lock/Both or any video (<=100 MB, <=60 s) using Android's system Photo Picker (zero storage permissions). All audio tracks are losslessly stripped on import so zero audio CPU/memory runs idly; playback runs in an isolated `:wallpaper` process, stops when hidden, and pauses on a still frame in Battery Saver.
+- **Privacy & footprint**: ~4.6 MB release APK, no bundled media, no telemetry, no AI, no ads, no accounts, no payments, no third-party app dependencies, and widget animations off by default.

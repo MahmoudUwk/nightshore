@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Nightshore</string>
+    <string name="w_strip">Weather strip</string>
+    <string name="w_weather">Weather</string>
+    <string name="w_agenda">Agenda</string>
+    <string name="w_hero">Dashboard</string>
+    <string name="w_clock">Clock</string>
+    <string name="wp_name">Nightshore video</string>
+    <string name="wp_desc">Plays a video you picked (audio stripped, paused when hidden).</string>
+    <string name="w_news">AI briefing</string>
+    <string name="d_news">Headlines from the HuggingNews Atom feed (no AI runs in this app). Tap a story to read inside the app.</string>
+    <string name="w_pulse">System Pulse</string>
+    <string name="d_pulse">Live battery, power, temperature, RAM and per-core CPU frequency. Tap for the live monitor.</string>
+    <string name="d_strip">Current temperature, feels-like and forecast in one row. Expand taller to add live date and time.</string>
+    <string name="d_weather">Weather with sparkline or daylight arc and 5-day forecast. Expand taller to add live date and time.</string>
+    <string name="d_agenda">Next-up countdown and upcoming events from Android\u2019s calendar store.</string>
+    <string name="d_hero">Weather and your next events in one balanced panel.</string>
+    <string name="d_clock">Time, date, day-progress hairline and an optional second time zone.</string>
+</resources>
