@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.4 (2026-12-21)
+- Decoupled **System Pulse** from the global **Animations** toggle so its pulsing live beacon and charging shimmer are always on (zero extra wake-ups). Weather, Clock, and Agenda animations remain optional and off by default.
+
 ## 0.1.3 (2026-12-21)
 - **Two-tab redesign (`Widgets` | `Settings`)**: widget chips are now strictly scoped to that widget's preview, options, and pin buttons — no more global cards repeated under every widget.
 - **Zero duplicate controls**: Location, Units, and primary Time zone live solely in **Settings → Location & time** (with modal scrollable picker + clear `×` button); Outlook hint shows only when no calendars are synced; Image target (`Home / Lock / Both`) is scoped clearly above **Choose image** only; Video shows `Choose video` / `Replace video`, `Apply`, and subtle `Remove saved video`.

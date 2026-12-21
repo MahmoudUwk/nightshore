@@ -723,7 +723,7 @@ private fun SettingsTab(
             valueRange = 45f..60f,
             colors = SliderDefaults.colors(thumbColor = Ui.accent, activeTrackColor = Ui.accent, inactiveTrackColor = Ui.surface),
         )
-        ToggleRow("Animations", "Off by default to save battery.", remember(rev) { prefs.widgetMotion }) { on ->
+        ToggleRow("Animations", "Weather, clock & agenda (Pulse is always on).", remember(rev) { prefs.widgetMotion }) { on ->
             prefs.widgetMotion = on
             onRestyle()
         }

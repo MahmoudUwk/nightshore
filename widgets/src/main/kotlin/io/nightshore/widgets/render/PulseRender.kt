@@ -48,9 +48,8 @@ object PulseRender {
         val liveColor = if (snap.isCharging) Ink.CREAM else Ink.ACCENT
         // Left: beacon + big battery % + status + slim bar
         val dotX = pad + 6f
-        if (!p.motionOn) p.c.drawCircle(dotX, cy - 11f, 4.6f, p.fill(Ink.a(liveColor, 0.24f)))
         p.c.drawCircle(dotX, cy - 11f, 2.3f, p.fill(liveColor))
-        p.fx(FxKind.BEACON, dotX - 9f, cy - 20f, 18f, 18f, liveColor)
+        p.fx(FxKind.BEACON, dotX - 9f, cy - 20f, 18f, 18f, liveColor, always = true)
 
         val pctP = p.tp(30f, Ink.TEXT, 320, display = true)
         val pctStr = "${snap.batteryPct}%"
@@ -103,9 +102,8 @@ object PulseRender {
         p.hit(rx - btn / 2f - 10f, 0f, btn + pad + 10f, top + btn + 6f, Act.PulseRefresh)
 
         val dotX = pad + 7f
-        if (!p.motionOn) p.c.drawCircle(dotX, headY, 5.2f, p.fill(Ink.a(liveColor, 0.24f)))
         p.c.drawCircle(dotX, headY, 2.4f, p.fill(liveColor))
-        p.fx(FxKind.BEACON, dotX - 10f, headY - 10f, 20f, 20f, liveColor)
+        p.fx(FxKind.BEACON, dotX - 10f, headY - 10f, 20f, 20f, liveColor, always = true)
 
         val titleP = p.tp(12.5f, Ink.TEXT, 640)
         p.text("System Pulse", pad + 18f, headY + 4.4f, titleP)
@@ -232,7 +230,7 @@ object PulseRender {
         }
         p.c.drawRoundRect(RectF(x, y, x + fw, y + h), r, r, fillPaint)
         if (charging && fw > 24f) {
-            p.fx(FxKind.SHIMMER, x, y, fw, h, 0xFFFFFFFF.toInt())
+            p.fx(FxKind.SHIMMER, x, y, fw, h, 0xFFFFFFFF.toInt(), always = true)
         }
     }
 

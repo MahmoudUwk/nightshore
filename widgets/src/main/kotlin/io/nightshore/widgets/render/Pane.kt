@@ -257,8 +257,8 @@ class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style) {
         if (w > 4 && h > 4) hits += Hit(x.coerceAtLeast(0f), (y + bandY).coerceAtLeast(0f), w, h, act)
     }
 
-    fun fx(kind: FxKind, x: Float, y: Float, w: Float, h: Float, color: Int) {
-        if (motionOn && w > 2 && h > 2) fxList += Fx(kind, x.coerceAtLeast(0f), (y + bandY).coerceAtLeast(0f), w, h, color)
+    fun fx(kind: FxKind, x: Float, y: Float, w: Float, h: Float, color: Int, always: Boolean = false) {
+        if ((always || motionOn) && w > 2 && h > 2) fxList += Fx(kind, x.coerceAtLeast(0f), (y + bandY).coerceAtLeast(0f), w, h, color)
     }
 
     fun done(description: String, base: Act, clockBand: ClockBand? = null) =

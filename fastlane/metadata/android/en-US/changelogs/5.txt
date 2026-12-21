@@ -1,0 +1,1 @@
+- Decoupled System Pulse from the global Animations toggle: its pulsing live beacon and charging shimmer are now always on (zero extra wake-ups).

@@ -26,7 +26,7 @@ Lightweight, standalone Android home-screen widgets with dynamic Material You co
 
 ## Widgets
 
-Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline** styles, with animations **off by default**.
+Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline** styles; animations are **off by default** (except Pulse's live dot & charging shimmer).
 
 | Weather & live clock | Daylight / moon arc |
 | :---: | :---: |
