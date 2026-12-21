@@ -44,7 +44,7 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 | :---: | :---: |
 | <img src="screenshots/pulse.png" alt="System Pulse" width="100%" /> | <img src="screenshots/pulse_expanded.png" alt="System Pulse expanded" width="100%" /> |
 
-*Tap **`AUTO` / `LIVE`** on System Pulse (or under **Widgets → Pulse**) for optional 5 s screen-on updates; pauses on screen off and stops if removed.*
+*Flip the **`LIVE` switch** on System Pulse (or under **Widgets → Pulse**) for optional 5 s screen-on updates; pauses on screen off and stops if removed.*
 
 <p align="center">
   <img src="screenshots/news.png" alt="Briefing news widget" width="360" />

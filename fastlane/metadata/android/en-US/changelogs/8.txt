@@ -1,0 +1,2 @@
+- Replaced System Pulse's AUTO/LIVE badge with a capsule toggle switch (track + sliding knob + LIVE label) so it is clearly interactive, including a mini switch in compact mode.
+- Tightened hit-target boundaries between the toggle switch and refresh button.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 (2026-12-21)
+- Replaced System Pulse's `AUTO` / `LIVE` badge with a capsule **toggle switch** (track + sliding knob + `LIVE` label) so users immediately see it is interactive, including a mini switch in compact mode.
+- Removed the 1 dp hit-target overlap between the toggle switch and refresh button.
+
 ## 0.1.6 (2026-12-21)
 - Added a tappable **`LIVE` / `AUTO`** toggle pill directly on the **System Pulse** widget (also mirrored under **Widgets → Pulse**).
 - **`LIVE`** starts a lightweight, screen-on-only `PulseLiveService` (`foregroundServiceType="specialUse"`, silent `IMPORTANCE_MIN` notification with **Stop** action) sampling every 5 s, skipping unchanged redraws, pausing completely on `SCREEN_OFF`, and stopping automatically when the widget is removed.

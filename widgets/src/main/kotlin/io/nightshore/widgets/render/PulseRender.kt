@@ -52,7 +52,9 @@ object PulseRender {
         val dotX = pad + 6f
         p.c.drawCircle(dotX, cy - 11f, 2.3f, p.fill(liveColor))
         p.fx(FxKind.BEACON, dotX - 9f, cy - 20f, 18f, 18f, liveColor, always = true)
-        p.hit(0f, 0f, 52f, p.h, Act.PulseToggleLive)
+
+        // Top-right mini LIVE toggle switch so compact mode is visibly toggleable too
+        liveSwitch(p, p.w - pad, 12f, live, snap.isCharging, compact = true)
 
         val pctP = p.tp(30f, Ink.TEXT, 320, display = true)
         val pctStr = "${snap.batteryPct}%"
@@ -98,31 +100,18 @@ object PulseRender {
         val fmt = TimeFmt(p.ctx, TimeFmt.displayZone(p.ctx))
         val liveColor = if (snap.isCharging) Ink.CREAM else Ink.ACCENT
 
-        // ── Masthead: beacon + title on left, LIVE/AUTO toggle pill + time + refresh button on right
+        // ── Masthead: beacon + title on left, time + LIVE toggle switch + refresh button on right
         val btn = 22f
         val headY = top + btn / 2f
         val rx = p.w - pad - btn / 2f
+        val refreshHitLeft = rx - btn / 2f - 3f
         refreshButton(p, rx, headY, btn)
-        p.hit(rx - btn / 2f - 4f, 0f, btn + pad + 4f, top + btn + 12f, Act.PulseRefresh)
+        p.hit(refreshHitLeft, 0f, btn + pad + 3f, top + btn + 12f, Act.PulseRefresh)
 
-        val pillH = 19f
-        val pillLabel = if (live) "LIVE" else "AUTO"
-        val pillTint = if (live) (if (snap.isCharging) Ink.CREAM else Ink.ACCENT) else p.text2
-        val pillP = p.tp(9.5f, pillTint, 700, spacing = 0.08f)
-        val pillW = pillP.measureText(pillLabel) + pillH * 0.9f
-        val pillRight = rx - btn / 2f - 7f
-        val pillX = pillRight - pillW
-        val pillY = headY - pillH / 2f
-        p.c.drawRoundRect(
-            RectF(pillX, pillY, pillRight, pillY + pillH), pillH / 2f, pillH / 2f,
-            p.fill(Ink.a(pillTint, if (live) (if (p.floating) 0.28f else 0.18f) else 0.08f)),
-        )
-        p.c.drawRoundRect(
-            RectF(pillX, pillY, pillRight, pillY + pillH), pillH / 2f, pillH / 2f,
-            p.stroke(Ink.a(pillTint, if (live) 0.58f else 0.28f), 0.9f, shadow = false),
-        )
-        p.text(pillLabel, pillX + pillW / 2f + 0.3f, headY + pillP.textSize * 0.355f, pillP, Paint.Align.CENTER)
-        p.hit(pillX - 6f, 0f, pillW + 10f, top + btn + 12f, Act.PulseToggleLive)
+        val switchRight = rx - btn / 2f - 7f
+        val switchLeft = liveSwitch(p, switchRight, headY, live, snap.isCharging, compact = false)
+        val swHitLeft = switchLeft - 6f
+        p.hit(swHitLeft, 0f, refreshHitLeft - swHitLeft, top + btn + 12f, Act.PulseToggleLive)
 
         val dotX = pad + 7f
         p.c.drawCircle(dotX, headY, 2.4f, p.fill(liveColor))
@@ -133,9 +122,9 @@ object PulseRender {
         p.text("System Pulse", titleX, headY + 4.4f, titleP)
         val timeP = p.tp(10f, p.text2, 480)
         val timeStr = fmt.time(snap.sampledAt)
-        val roomForTime = pillX - 8f - (titleX + titleP.measureText("System Pulse") + 6f)
+        val roomForTime = switchLeft - 8f - (titleX + titleP.measureText("System Pulse") + 6f)
         if (timeP.measureText(timeStr) <= roomForTime) {
-            p.text(timeStr, pillX - 7f, headY + 4.0f, timeP, Paint.Align.RIGHT)
+            p.text(timeStr, switchLeft - 7f, headY + 4.0f, timeP, Paint.Align.RIGHT)
         }
 
         // ── Hero battery % + status + live CPU micro-sparkline
@@ -288,6 +277,64 @@ object PulseRender {
         })
         p.c.drawPath(line, p.stroke(Ink.ACCENT, 1.5f))
         p.c.drawCircle(xs[n - 1], ys[n - 1], 2.2f, p.fill(Ink.CREAM))
+    }
+
+    /** Unmistakable capsule toggle switch (track + sliding knob + LIVE label). Returns its left edge. */
+    private fun liveSwitch(p: Pane, right: Float, cy: Float, live: Boolean, charging: Boolean, compact: Boolean): Float {
+        val accent = if (charging) Ink.CREAM else Ink.ACCENT
+        if (compact) {
+            val trackW = 24f
+            val trackH = 12f
+            val trackX = right - trackW
+            val trackY = cy - trackH / 2f
+            val thumbR = 3.8f
+            val thumbCx = if (live) right - 6f else trackX + 6f
+            val tint = if (live) accent else p.text2
+            val lblP = p.tp(8f, Ink.a(tint, if (live) 0.96f else 0.78f), 700, spacing = 0.08f)
+            val lblW = lblP.measureText("LIVE")
+            p.c.drawRoundRect(
+                RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                p.fill(Ink.a(tint, if (live) 0.28f else 0.12f)),
+            )
+            p.c.drawRoundRect(
+                RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+                p.stroke(Ink.a(tint, if (live) 0.72f else 0.44f), 0.9f, shadow = false),
+            )
+            p.c.drawCircle(thumbCx, cy, thumbR, p.fill(if (live) accent else Ink.a(p.text2, 0.78f)))
+            p.text("LIVE", trackX - 4f, cy + lblP.textSize * 0.355f, lblP, Paint.Align.RIGHT)
+            val left = trackX - 4f - lblW
+            p.hit(left - 6f, 0f, right - left + 12f, cy + 16f, Act.PulseToggleLive)
+            return left
+        }
+
+        val trackH = 20f
+        val thumbR = 6.5f
+        val thumbPad = 3.5f
+        val lblColor = if (live) accent else Ink.a(p.text2, 0.90f)
+        val lblP = p.tp(9f, lblColor, 700, spacing = 0.06f)
+        val lblW = lblP.measureText("LIVE")
+        val trackW = thumbPad + thumbR * 2f + 4.5f + lblW + 6.5f
+        val trackX = right - trackW
+        val trackY = cy - trackH / 2f
+        val tint = if (live) accent else p.text2
+        p.c.drawRoundRect(
+            RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+            p.fill(Ink.a(tint, if (live) (if (p.floating) 0.32f else 0.22f) else (if (p.floating) 0.15f else 0.10f))),
+        )
+        p.c.drawRoundRect(
+            RectF(trackX, trackY, right, trackY + trackH), trackH / 2f, trackH / 2f,
+            p.stroke(Ink.a(tint, if (live) 0.72f else 0.42f), 1.0f, shadow = false),
+        )
+        val thumbCx = if (live) right - thumbPad - thumbR else trackX + thumbPad + thumbR
+        if (live) {
+            p.c.drawCircle(thumbCx, cy, thumbR + 1.8f, p.fill(Ink.a(accent, 0.22f)))
+            p.c.drawCircle(thumbCx, cy, thumbR, p.fill(accent))
+            p.text("LIVE", trackX + 7f, cy + lblP.textSize * 0.355f, lblP, Paint.Align.LEFT)
+        } else {
+            p.c.drawCircle(thumbCx, cy, thumbR, p.fill(Ink.a(p.text2, 0.74f)))
+            p.text("LIVE", right - 6.5f, cy + lblP.textSize * 0.355f, lblP, Paint.Align.RIGHT)
+        }
+        return trackX
     }
 
     private fun refreshButton(p: Pane, cx: Float, cy: Float, size: Float) {
