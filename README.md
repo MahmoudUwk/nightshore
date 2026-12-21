@@ -117,13 +117,12 @@ For a **second time zone** on Clock, select **Clock** at the top of Settings and
 
 ## Permissions
 
-| Permission | Required? | Why |
-|---|---|---|
-| `INTERNET` / `ACCESS_NETWORK_STATE` | Yes (weather/news) | Open-Meteo forecasts/search, and HuggingNews Atom feed only when AI briefing is placed. |
-| `ACCESS_COARSE_LOCATION` | Optional | One-shot fix only if you enable **Follow my location**. Can be denied — search a city instead. |
-| `READ_CALENDAR` | Optional | **Agenda** and **Dashboard** widgets reading Android's local `CalendarContract` store. |
+All permissions are optional — Nightshore still works if you deny them:
 
-System Pulse and Clock require zero extra permissions.
+- **Location** *(optional)* — only if you enable **Use phone location** for Weather. Otherwise search a city or enter `lat, lon`.
+- **Calendar** *(optional)* — only for **Agenda** and **Dashboard**.
+
+No storage permissions are needed for custom wallpapers (uses Android's Photo Picker). System Pulse and Clock need zero extra permissions. *(Internet is used only to fetch weather, city search, and HuggingNews when Briefing is placed.)*
 
 ---
 
