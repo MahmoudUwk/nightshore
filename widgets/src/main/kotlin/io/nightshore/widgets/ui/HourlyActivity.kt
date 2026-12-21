@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -87,7 +88,24 @@ private fun Sheet(onDismiss: () -> Unit) {
             Box(Modifier.size(38.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Ui.accent.copy(alpha = 0.35f)))
             Spacer(Modifier.height(8.dp))
             if (wx == null) {
-                Text("No forecast yet. Tap a weather widget to refresh.", color = Ui.text2, modifier = Modifier.padding(32.dp))
+                Text("No forecast yet.", color = Ui.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter, modifier = Modifier.padding(top = 32.dp))
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Ui.accent.copy(alpha = 0.14f))
+                        .border(1.dp, Ui.accent.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .clickable {
+                            runCatching {
+                                ctx.startActivity(
+                                    android.content.Intent(ctx, MainActivity::class.java)
+                                        .setData(android.net.Uri.parse("nightshore://settings?focus=location")),
+                                )
+                            }
+                            onDismiss()
+                        }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) { Text("Set location", color = Ui.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter) }
                 return@Column
             }
             val fmt = remember { TimeFmt(ctx, TimeFmt.displayZone(ctx, wx.zone)) }
@@ -133,7 +151,7 @@ private fun HourRow(h: Hour, fmt: TimeFmt, first: Boolean) {
         Spacer(Modifier.width(12.dp))
         Text(skyLabel(h.code), color = Ui.text, fontSize = 13.5.sp, modifier = Modifier.weight(1f), maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontFamily = Ui.inter)
-        Text(if (h.pop >= 5) "${h.pop}%" else "\u2013", color = if (h.pop >= 30) Color(0xFF7DB0FF) else Ui.text2, fontSize = 12.5.sp,
+        Text(if (h.pop >= 5) "${h.pop}%" else "\u2013", color = if (h.pop >= 30) Color(io.nightshore.widgets.render.Ink.RAIN) else Ui.text2, fontSize = 12.5.sp,
             textAlign = TextAlign.End, modifier = Modifier.width(40.dp), style = Ui.tnum)
         Text(deg(h.temp), color = Ui.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End,
             modifier = Modifier.width(44.dp), style = Ui.tnum)

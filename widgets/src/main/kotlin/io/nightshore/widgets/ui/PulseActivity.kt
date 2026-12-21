@@ -469,7 +469,7 @@ private fun RamBreakdownCard(snap: PulseSnapshot, onOpenSystem: () -> Unit) {
             RamRow(cSwap, "ZRAM swap", "Compressed memory pool", String.format("%.2f / %.1f GB", d.swapUsedGb, d.swapTotalGb))
         }
         Text(
-            "GrapheneOS & Android isolate per-app RAM from third-party apps for privacy. Open Android\u2019s system monitor for individual apps.",
+            "Android isolates per-app RAM from third-party apps. Open Android\u2019s system monitor for individual apps.",
             color = Ui.text2, fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = Ui.inter,
         )
         Box(

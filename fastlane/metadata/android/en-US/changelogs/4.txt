@@ -1,0 +1,4 @@
+- Rebuilt the app into two clean tabs: Widgets (strictly that widget's preview, options, and Add button) and Settings (Location & time, Calendars, Appearance, Wallpaper, About).
+- Removed all duplicated controls (Location, Time zone, Outlook notes, redundant Search/Locate pills, repeated "no AI" text) and added clear primary/secondary/subtle button hierarchy.
+- Improved touch targets (>=48 dp), proportional preview sizing with dynamic theme colors, scrollable Location picker with clear button, off-main-thread time zone list, and clear Video vs Image wallpaper controls.
+- Glass opacity slider redraws on release instead of every drag tick; Refresh all now reports status.

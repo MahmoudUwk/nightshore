@@ -42,9 +42,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -68,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -77,12 +80,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -91,12 +95,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.nightshore.widgets.R
 import io.nightshore.widgets.data.AgendaRepo
 import io.nightshore.widgets.data.Detail
@@ -130,7 +135,6 @@ import java.time.format.DateTimeFormatter
 import kotlin.random.Random
 
 object Ui {
-    // Read from the shared palette each time, so the screens follow the system colours like the widgets do.
     val night get() = Color(Ink.NIGHT)
     val sheet get() = Color(Ink.SHEET)
     val card get() = Color(Ink.CARD)
@@ -153,6 +157,9 @@ object Ui {
     val tnum = TextStyle(fontFamily = inter, fontFeatureSettings = "tnum")
 }
 
+private enum class AppTab(val label: String) { WIDGETS("Widgets"), SETTINGS("Settings") }
+private enum class ZonePickerTarget { PRIMARY, SECOND }
+
 class MainActivity : ComponentActivity() {
     private var openLocationToken by mutableIntStateOf(0)
 
@@ -163,7 +170,7 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Ink.NIGHT))
         Refresher.schedule(this)
         if (intent?.data?.getQueryParameter("focus") == "location") openLocationToken++
-        setContent { Settings(openLocationToken) }
+        setContent { NightshoreAppScreen(openLocationToken) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -173,25 +180,34 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** A widget as the launcher offers it: what to call it here, and which launcher entries add it. */
-private class Entry(val kind: Kind, val name: String, val about: String, val previewHeight: Float, val add: List<Pair<String, Class<*>>>)
+private class Entry(
+    val kind: Kind,
+    val name: String,
+    val about: String,
+    val previewHeight: Float,
+    val primaryAdd: Pair<String, Class<*>>,
+    val secondaryAdd: Pair<String, Class<*>>? = null,
+)
 
 private val ENTRIES = listOf(
     Entry(Kind.WEATHER, "Weather", "Forecast, sparkline or arc. Expand for clock.", 235f,
-        listOf("Add full size" to WeatherReceiver::class.java, "Add strip" to WeatherStripReceiver::class.java)),
-    Entry(Kind.PULSE, "System Pulse", "Battery, power, temp, RAM & CPU.", 166f,
-        listOf("Add to home screen" to PulseReceiver::class.java)),
-    Entry(Kind.NEWS, "AI briefing", "HuggingNews feed reader (no AI).", 225f,
-        listOf("Add to home screen" to NewsReceiver::class.java)),
+        "Add to home screen" to WeatherReceiver::class.java, "Add strip" to WeatherStripReceiver::class.java),
+    Entry(Kind.PULSE, "Pulse", "Battery, power, temp, RAM & CPU.", 166f,
+        "Add to home screen" to PulseReceiver::class.java),
+    Entry(Kind.NEWS, "Briefing", "HuggingNews feed reader.", 225f,
+        "Add to home screen" to NewsReceiver::class.java),
     Entry(Kind.AGENDA, "Agenda", "Upcoming events from Android calendar.", 166f,
-        listOf("Add to home screen" to AgendaReceiver::class.java)),
+        "Add to home screen" to AgendaReceiver::class.java),
     Entry(Kind.HERO, "Dashboard", "Weather + next events.", 166f,
-        listOf("Add to home screen" to HeroReceiver::class.java)),
+        "Add to home screen" to HeroReceiver::class.java),
     Entry(Kind.CLOCK, "Clock", "Time, day progress & second zone.", 80f,
-        listOf("Add to home screen" to ClockReceiver::class.java)),
+        "Add to home screen" to ClockReceiver::class.java),
 )
 
 private val QUICK_ZONES = listOf(
+    "America/Los_Angeles" to "Los Angeles",
+    "America/Chicago" to "Chicago",
+    "America/New_York" to "New York",
     "UTC" to "UTC",
     "Europe/London" to "London",
     "Europe/Paris" to "Paris",
@@ -199,23 +215,14 @@ private val QUICK_ZONES = listOf(
     "Asia/Riyadh" to "Riyadh",
     "Asia/Dubai" to "Dubai",
     "Asia/Kolkata" to "India",
+    "Asia/Singapore" to "Singapore",
     "Asia/Tokyo" to "Tokyo",
     "Australia/Sydney" to "Sydney",
-    "America/Los_Angeles" to "Los Angeles",
-    "America/Chicago" to "Chicago",
-    "America/New_York" to "New York",
-    "Asia/Singapore" to "Singapore",
 )
 
 private val CANONICAL_PREFIXES = setOf("Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific")
 
 private data class ZoneOption(val id: String, val city: String, val region: String, val offsetLabel: String, val offsetSec: Int)
-
-private fun zoneLabel(id: String): String = when (id) {
-    "" -> "Phone default"
-    Prefs.ZONE_WEATHER -> "Weather city"
-    else -> id.substringAfterLast('/').replace('_', ' ')
-}
 
 private fun formatOffset(totalSeconds: Int): String {
     if (totalSeconds == 0) return "UTC+00:00"
@@ -240,27 +247,45 @@ private fun allZones(): List<ZoneOption> {
         .toList()
 }
 
+private fun hasPerm(ctx: Context, perm: String) =
+    ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+
+private fun locationSummary(ctx: Context, prefs: Prefs): String {
+    val allowed = hasPerm(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)
+    return when {
+        prefs.autoLocation && allowed -> prefs.deviceFix?.third?.takeIf { it.isNotBlank() }?.let { "Phone \u00B7 $it" } ?: "Phone (locating)"
+        prefs.hasCity -> prefs.city
+        else -> "Not set"
+    }
+}
+
+private fun hasLocationConfigured(ctx: Context, prefs: Prefs): Boolean =
+    (prefs.autoLocation && hasPerm(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) && prefs.deviceFix != null) || prefs.hasCity
+
 private fun pin(ctx: Context, receiver: Class<*>): Boolean {
     val manager = AppWidgetManager.getInstance(ctx)
     if (!manager.isRequestPinAppWidgetSupported) return false
     return manager.requestPinAppWidget(ComponentName(ctx, receiver), null, null)
 }
 
-private enum class ZonePickerTarget { PRIMARY, SECOND }
-
 @Composable
-private fun Settings(openLocationToken: Int) {
+private fun NightshoreAppScreen(openLocationToken: Int) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val scope = rememberCoroutineScope()
-    // Settings live in SharedPreferences; bumping `rev` makes this screen and the live preview re-read them.
     var rev by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableStateOf(if (openLocationToken > 0) AppTab.SETTINGS else AppTab.WIDGETS) }
     var selected by remember { mutableStateOf(ENTRIES.first()) }
-    var note by remember { mutableStateOf("") }
     var locStatus by remember { mutableStateOf("") }
     var zonePicker by remember { mutableStateOf<ZonePickerTarget?>(null) }
     var showLocationDialog by remember { mutableStateOf(openLocationToken > 0) }
-    LaunchedEffect(openLocationToken) { if (openLocationToken > 0) showLocationDialog = true }
+
+    LaunchedEffect(openLocationToken) {
+        if (openLocationToken > 0) {
+            tab = AppTab.SETTINGS
+            showLocationDialog = true
+        }
+    }
 
     fun restyle() { rev++; Refresher.redrawAsync(ctx) }
     fun refetch() {
@@ -271,15 +296,14 @@ private fun Settings(openLocationToken: Int) {
             Refresher.redraw(ctx)
         }
     }
-    fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
     fun grabFreshLocation() {
-        locStatus = "Checking phone location\u2026"
+        locStatus = "Locating\u2026"
         WeatherRepo.requestFreshFix(ctx) { ok ->
             if (ok) {
                 locStatus = ""
                 refetch()
             } else {
-                locStatus = "No location fix yet. Turn on Location or search a city below."
+                locStatus = "No fix yet — enable Location or pick a city."
                 rev++
             }
         }
@@ -288,7 +312,7 @@ private fun Settings(openLocationToken: Int) {
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) grabFreshLocation()
         else {
-            locStatus = "Location permission denied. Search and pick any city below instead."
+            locStatus = "Location denied — search a city instead."
             rev++
         }
     }
@@ -309,12 +333,11 @@ private fun Settings(openLocationToken: Int) {
             Refresher.redraw(ctx)
         }
     }
-    // Coming back from the wallpaper picker or a permission screen: show the new state.
     LifecycleResumeEffect(Unit) { rev++; onPauseOrDispose { } }
 
     zonePicker?.let { target ->
         TimeZonePickerDialog(
-            title = if (target == ZonePickerTarget.PRIMARY) "Primary time zone" else "Second time zone",
+            title = if (target == ZonePickerTarget.PRIMARY) "Time zone" else "Second time zone",
             currentId = if (target == ZonePickerTarget.PRIMARY) prefs.primaryZone else prefs.secondZone,
             isPrimary = target == ZonePickerTarget.PRIMARY,
             onPick = { id ->
@@ -328,325 +351,420 @@ private fun Settings(openLocationToken: Int) {
 
     if (showLocationDialog) {
         LocationPickerDialog(
-            currentLabel = when {
-                prefs.autoLocation && has(Manifest.permission.ACCESS_COARSE_LOCATION) && prefs.deviceFix != null -> prefs.deviceFix!!.third
-                prefs.hasCity -> prefs.city
-                else -> "Not set yet"
+            autoLocation = remember(rev) { prefs.autoLocation },
+            allowed = remember(rev) { hasPerm(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) },
+            onToggleAuto = { on ->
+                prefs.autoLocation = on
+                locStatus = ""
+                if (on) {
+                    if (!hasPerm(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                        locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    } else {
+                        grabFreshLocation()
+                    }
+                    showLocationDialog = false
+                } else {
+                    rev++
+                    refetch()
+                }
+            },
+            onLocateNow = {
+                showLocationDialog = false
+                if (!hasPerm(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                    locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                } else {
+                    grabFreshLocation()
+                }
             },
             onPickPlace = { place ->
                 prefs.city = place.name; prefs.cityLat = place.lat; prefs.cityLon = place.lon
                 prefs.autoLocation = false; prefs.deviceFix = null
                 locStatus = ""; showLocationDialog = false; refetch()
             },
-            onUseDevice = {
-                prefs.autoLocation = true; locStatus = ""
-                showLocationDialog = false
-                if (!has(Manifest.permission.ACCESS_COARSE_LOCATION)) locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                else grabFreshLocation()
-            },
             onDismiss = { showLocationDialog = false },
         )
     }
 
-    Column(
-        Modifier.fillMaxSize().background(Ui.night).systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Spacer(Modifier.height(6.dp))
-        Text("Nightshore", color = Ui.text, fontSize = 30.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
-
-        // ── pick a widget, see it live, set it up
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ENTRIES.forEach { e -> Chip(e.name, selected = e == selected) { selected = e; note = "" } }
-        }
-
-        val stageH = (selected.previewHeight + 40f).coerceAtLeast(210f)
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-                .background(Brush.verticalGradient(listOf(Color(0xFF070B16), Color(0xFF16233C), Color(0xFF2A3A55))))
-                .clickable(enabled = selected.kind == Kind.WEATHER) { showLocationDialog = true },
+    Box(Modifier.fillMaxSize().background(Ui.night)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            val wDp = maxWidth.value - 28f
-            val stars = remember { List(80) { Triple(Random.nextFloat(), Random.nextFloat(), Random.nextFloat()) } }
-            Canvas(Modifier.fillMaxWidth().height(stageH.dp)) {
-                stars.forEachIndexed { idx, (x, y, s) ->
-                    val tint = if (idx % 9 == 0) Ui.cream else Color.White
-                    drawCircle(tint.copy(alpha = 0.22f + s * 0.58f), 0.6f + s * 2.0f, Offset(x * size.width, y * size.height))
-                }
-            }
+            Spacer(Modifier.height(6.dp))
+            Text("Nightshore", color = Ui.text, fontSize = 30.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
+
             AnimatedContent(
-                targetState = selected,
-                transitionSpec = { (fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.96f)) togetherWith fadeOut(tween(110)) },
-                modifier = Modifier.fillMaxWidth().height(stageH.dp),
-                contentAlignment = Alignment.Center,
-                label = "preview",
-            ) { entry ->
-                val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, rev, entry, wDp) {
-                    value = withContext(Dispatchers.Default) {
-                        Renderer.render(ctx, entry.kind, wDp, entry.previewHeight, static = true).bitmap.asImageBitmap()
-                    }
-                }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    bmp?.let { Image(it, contentDescription = "${entry.name} preview", modifier = Modifier.size(wDp.dp, entry.previewHeight.dp)) }
-                }
-            }
-        }
-
-        Card(selected.name) {
-            Text(selected.about, color = Ui.text2, fontSize = 13.sp, lineHeight = 18.sp, fontFamily = Ui.inter)
-            Label("Look")
-            Segmented(Style.entries.map { it.label }, Style.entries.indexOf(remember(rev, selected) { prefs.style(selected.kind) })) {
-                prefs.setStyle(selected.kind, Style.entries[it]); restyle()
-            }
-            KindOptions(
-                selected.kind, prefs, rev, onChange = ::restyle,
-                onOpenZonePicker = { zonePicker = it },
-                onOpenLocationPicker = { showLocationDialog = true },
-            )
-            selected.add.forEach { (label, receiver) ->
-                PillButton(label) { note = if (pin(ctx, receiver)) "" else "Your launcher can\u2019t add it from here. Long-press the home screen, then Widgets \u203A Nightshore." }
-            }
-            if (note.isNotEmpty()) Text(note, color = Ui.cream, fontSize = 12.5.sp, fontFamily = Ui.inter)
-        }
-
-        Card("Location & time") {
-            val auto = remember(rev) { prefs.autoLocation }
-            val allowed = remember(rev) { has(Manifest.permission.ACCESS_COARSE_LOCATION) }
-            val currentCity = remember(rev) { prefs.city }
-            val hasCity = remember(rev) { prefs.hasCity }
-            val fixName = remember(rev) { prefs.deviceFix?.third }
-            val activeLabel = when {
-                auto && allowed && !fixName.isNullOrBlank() -> fixName
-                hasCity -> currentCity
-                else -> "Not set"
-            }
-
-            ToggleRow(
-                "Use phone location",
-                when {
-                    !auto -> if (hasCity) currentCity else "Off"
-                    !allowed -> "Permission needed"
-                    fixName != null -> fixName
-                    else -> "Tap below to locate"
-                },
-                auto,
-            ) { on ->
-                prefs.autoLocation = on
-                locStatus = ""
-                if (on) {
-                    if (!allowed) locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    else grabFreshLocation()
-                } else {
-                    rev++
-                    refetch()
-                }
-            }
-            if (auto && !allowed) {
-                PillButton("Allow location") { locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
-            } else if (auto && allowed) {
-                PillButton("Locate now") { grabFreshLocation() }
-            }
-            if (locStatus.isNotEmpty()) Text(locStatus, color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
-
-            LocationSearchBox(
-                label = "City or lat, lon ($activeLabel)",
-                onPickPlace = { place ->
-                    prefs.city = place.name; prefs.cityLat = place.lat; prefs.cityLon = place.lon
-                    prefs.autoLocation = false; prefs.deviceFix = null
-                    locStatus = ""; refetch()
-                },
-            )
-
-            Label("Time zone")
-            val primaryZone = remember(rev) { prefs.primaryZone }
-            val modeIdx = when (primaryZone) {
-                "" -> 0
-                Prefs.ZONE_WEATHER -> 1
-                else -> 2
-            }
-            Segmented(listOf("Phone", "City", "Custom"), modeIdx) { idx ->
-                when (idx) {
-                    0 -> { prefs.primaryZone = ""; restyle() }
-                    1 -> { prefs.primaryZone = Prefs.ZONE_WEATHER; restyle() }
-                    2 -> zonePicker = ZonePickerTarget.PRIMARY
-                }
-            }
-            val effectiveZone = remember(rev) { TimeFmt.displayZone(ctx) }
-            val effectiveOffset = remember(rev) { formatOffset(effectiveZone.rules.getOffset(Instant.now()).totalSeconds) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${effectiveZone.id.replace('_', ' ')} ($effectiveOffset)",
-                    color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "Change", color = Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { zonePicker = ZonePickerTarget.PRIMARY }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-
-            Label("Units")
-            Segmented(listOf("\u00B0C", "\u00B0F"), if (remember(rev) { prefs.fahrenheit }) 1 else 0) { prefs.fahrenheit = it == 1; refetch() }
-        }
-
-        Card("Calendars") {
-            Text(
-                "Reads Android calendars. Outlook: Settings \u2192 account \u2192 Sync calendars.",
-                color = Ui.text2, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
-            )
-            if (!remember(rev) { has(Manifest.permission.READ_CALENDAR) }) {
-                PillButton("Allow calendar") {
-                    prefs.sp.edit().putBoolean("cal_asked", true).apply()
-                    calendarPermission.launch(Manifest.permission.READ_CALENDAR)
-                }
-            } else {
-                val calendars = remember(rev) { AgendaRepo.calendars(ctx) }
-                val hidden = remember(rev) { prefs.hiddenCalendars }
-                if (calendars.isEmpty()) Text("No synced calendars found.",
-                    color = Ui.cream, fontSize = 12.5.sp, fontFamily = Ui.inter)
-                calendars.forEach { cal ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(cal.id !in hidden, role = Role.Checkbox) {
-                            prefs.hiddenCalendars = if (cal.id in hidden) hidden - cal.id else hidden + cal.id
-                            restyle()
-                        },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = cal.id !in hidden, onCheckedChange = null, modifier = Modifier.padding(10.dp),
-                            colors = CheckboxDefaults.colors(checkedColor = Ui.accent, uncheckedColor = Ui.text2, checkmarkColor = Ui.night),
+                targetState = tab,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(100)) },
+                label = "tab",
+            ) { activeTab ->
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    when (activeTab) {
+                        AppTab.WIDGETS -> WidgetsTab(
+                            selected = selected,
+                            onSelect = { selected = it },
+                            prefs = prefs,
+                            rev = rev,
+                            onChange = ::restyle,
+                            onOpenSecondZone = { zonePicker = ZonePickerTarget.SECOND },
+                            onGoSetLocation = {
+                                tab = AppTab.SETTINGS
+                                showLocationDialog = true
+                            },
+                            onAllowCalendar = {
+                                prefs.sp.edit().putBoolean("cal_asked", true).apply()
+                                calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                            },
                         )
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(cal.color)))
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(cal.name, color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter)
-                            Text(cal.account, color = Ui.text2, fontSize = 11.5.sp, fontFamily = Ui.inter, maxLines = 1)
-                        }
+                        AppTab.SETTINGS -> SettingsTab(
+                            prefs = prefs,
+                            rev = rev,
+                            locStatus = locStatus,
+                            onOpenLocation = { showLocationDialog = true },
+                            onOpenPrimaryZone = { zonePicker = ZonePickerTarget.PRIMARY },
+                            onAllowCalendar = {
+                                prefs.sp.edit().putBoolean("cal_asked", true).apply()
+                                calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                            },
+                            onRestyle = ::restyle,
+                            onRefetch = ::refetch,
+                            onRev = { rev++ },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(84.dp))
+        }
+
+        // Sleek floating 2-tab pill bar with a soft fade scrim so scrolled text never bleeds behind it
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Ui.night.copy(alpha = 0.88f), Ui.night)))
+                .navigationBarsPadding()
+                .padding(top = 18.dp, bottom = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Ui.card)
+                    .border(1.dp, Ui.border, RoundedCornerShape(50))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AppTab.entries.forEach { t ->
+                    val active = t == tab
+                    val fill by animateColorAsState(if (active) Ui.accent.copy(alpha = 0.16f) else Color.Transparent, tween(180), label = "tabFill")
+                    val ink by animateColorAsState(if (active) Ui.accent else Ui.text2, tween(180), label = "tabInk")
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(fill)
+                            .selectable(selected = active, role = Role.Tab) { tab = t }
+                            .padding(horizontal = 26.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(t.label, color = ink, fontSize = 14.sp, fontFamily = Ui.inter,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
                     }
                 }
             }
         }
-
-        Card("Appearance") {
-            Label("Colors")
-            Segmented(listOf("System", "Classic"), if (remember(rev) { prefs.matchSystem }) 0 else 1) {
-                prefs.matchSystem = it == 0
-                Ink.load(ctx)
-                Refresher.redrawAsync(ctx)
-                (ctx as? android.app.Activity)?.recreate()
-            }
-            val alpha = remember(rev) { prefs.glassAlpha }
-            Label("Glass opacity: $alpha%")
-            Slider(
-                value = alpha.toFloat(), onValueChange = { prefs.glassAlpha = it.toInt(); restyle() }, valueRange = 45f..60f,
-                colors = SliderDefaults.colors(thumbColor = Ui.accent, activeTrackColor = Ui.accent, inactiveTrackColor = Ui.surface),
-            )
-            ToggleRow(
-                "Animations",
-                "Off by default to save battery.",
-                remember(rev) { prefs.widgetMotion },
-            ) { on ->
-                prefs.widgetMotion = on
-                restyle()
-            }
-        }
-
-        WallpaperCard(rev = rev, prefs = prefs, onChanged = { rev++ })
-
-        Card("About") {
-            val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
-            val weatherAt = remember(rev) { prefs.weatherAt }
-            val newsAt = remember(rev) { NewsRepo.fetchedAt(ctx) }
-            val fmt = remember(rev) { TimeFmt(ctx, TimeFmt.displayZone(ctx)) }
-            Text("Nightshore $version \u00B7 GPL-3.0-or-later", color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium)
-            Text(
-                "No telemetry, no AI, no ads, no payments.\n" +
-                    "Open-Meteo (${if (weatherAt == 0L) "\u2013" else fmt.time(weatherAt)}) \u00B7 HuggingNews (${if (newsAt == 0L) "\u2013" else fmt.time(newsAt)}, when placed) \u00B7 OS Geocoder (auto-location).",
-                color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    PillButton("Refresh now") {
-                        scope.launch {
-                            Refresher.refresh(ctx, force = true)
-                            rev++
-                        }
-                    }
-                }
-                Box(Modifier.weight(1f)) {
-                    PillButton("GitHub") {
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MahmoudUwk/nightshore"))) }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(20.dp))
     }
 }
 
-/** The settings that belong to one kind of widget. */
 @Composable
-private fun ColumnScope.KindOptions(
-    kind: Kind, prefs: Prefs, rev: Int, onChange: () -> Unit,
-    onOpenZonePicker: (ZonePickerTarget) -> Unit, onOpenLocationPicker: () -> Unit,
+private fun WidgetsTab(
+    selected: Entry,
+    onSelect: (Entry) -> Unit,
+    prefs: Prefs,
+    rev: Int,
+    onChange: () -> Unit,
+    onOpenSecondZone: () -> Unit,
+    onGoSetLocation: () -> Unit,
+    onAllowCalendar: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    if (kind == Kind.WEATHER) {
-        val locText = remember(rev) {
-            when {
-                prefs.autoLocation && prefs.deviceFix != null -> prefs.deviceFix!!.third
-                prefs.hasCity -> prefs.city
-                else -> "Not set yet"
+    var note by remember(selected) { mutableStateOf("") }
+
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ENTRIES.forEach { e -> Chip(e.name, selected = e == selected) { onSelect(e) } }
+    }
+
+    val stageH = selected.previewHeight + 32f
+    val skyMid = lerp(Ui.night, Ui.surface, 0.55f)
+    val skyBot = lerp(Ui.surface, Ui.accent, 0.14f)
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
+            .background(Brush.verticalGradient(listOf(Ui.night, skyMid, skyBot))),
+    ) {
+        val wDp = maxWidth.value - 28f
+        val stars = remember { List(56) { Triple(Random.nextFloat(), Random.nextFloat(), Random.nextFloat()) } }
+        Canvas(Modifier.fillMaxWidth().height(stageH.dp)) {
+            stars.forEachIndexed { idx, (x, y, s) ->
+                val tint = if (idx % 9 == 0) Ui.cream else Color.White
+                drawCircle(tint.copy(alpha = 0.20f + s * 0.50f), 0.6f + s * 1.9f, Offset(x * size.width, y * size.height))
             }
         }
-        val unitText = if (remember(rev) { prefs.fahrenheit }) "\u00B0F" else "\u00B0C"
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Location: $locText ($unitText)", color = if (locText == "Not set yet") Ui.cream else Ui.text2,
-                fontSize = 12.5.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
-            Text(
-                if (locText == "Not set yet") "Set location" else "Change",
-                color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onOpenLocationPicker)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
-        Label("Forecast")
-        Segmented(listOf("5-day", "Hourly"), if (remember(rev) { prefs.hourlyRow }) 1 else 0) { prefs.hourlyRow = it == 1; onChange() }
-        Label("Chart")
-        Segmented(Detail.entries.map { it.label }, Detail.entries.indexOf(remember(rev) { prefs.detail })) { prefs.detail = Detail.entries[it]; onChange() }
-    }
-    if (kind == Kind.CLOCK) {
-        val primary = remember(rev) { prefs.primaryZone }
-        val second = remember(rev) { prefs.secondZone }
-        Label("Primary zone")
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(zoneLabel(primary), color = Ui.text, fontSize = 13.5.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
-            Text(
-                "Change", color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { onOpenZonePicker(ZonePickerTarget.PRIMARY) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
-        Label("Second zone")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("None", selected = second.isEmpty()) { prefs.secondZone = ""; onChange() }
-            QUICK_ZONES.forEach { (id, label) -> Chip(label, selected = id == second) { prefs.secondZone = id; onChange() } }
-            Chip("More\u2026", selected = second.isNotEmpty() && QUICK_ZONES.none { it.first == second }) {
-                onOpenZonePicker(ZonePickerTarget.SECOND)
+        AnimatedContent(
+            targetState = selected,
+            transitionSpec = { (fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.96f)) togetherWith fadeOut(tween(100)) },
+            modifier = Modifier.fillMaxWidth().height(stageH.dp),
+            contentAlignment = Alignment.Center,
+            label = "preview",
+        ) { entry ->
+            val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, rev, entry, wDp) {
+                value = withContext(Dispatchers.Default) {
+                    Renderer.render(ctx, entry.kind, wDp, entry.previewHeight, static = true).bitmap.asImageBitmap()
+                }
+            }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                bmp?.let { Image(it, contentDescription = "${entry.name} preview", modifier = Modifier.size(wDp.dp, entry.previewHeight.dp)) }
             }
         }
     }
-    if (kind == Kind.NEWS) {
-        val count = remember(rev) { NewsRepo.load(ctx).size }
-        Text(if (count == 0) "No stories loaded." else "$count stories \u00B7 updates every 3 h.",
-            color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
-        PillButton("Open reader") { ctx.startActivity(NewsActivity.intent(ctx)) }
+
+    Card(selected.name) {
+        Text(selected.about, color = Ui.text2, fontSize = 13.sp, fontFamily = Ui.inter)
+
+        // One-shot setup callouts shown ONLY while unset — disappear once configured.
+        if (selected.kind == Kind.WEATHER && remember(rev) { !hasLocationConfigured(ctx, prefs) }) {
+            CalloutRow("Location not set", "Set", onClick = onGoSetLocation)
+        }
+        if ((selected.kind == Kind.AGENDA || selected.kind == Kind.HERO) && remember(rev) { !hasPerm(ctx, Manifest.permission.READ_CALENDAR) }) {
+            CalloutRow("Calendar access needed", "Allow", onClick = onAllowCalendar)
+        }
+
+        Label("Style")
+        Segmented(
+            listOf("Clear", "Glass", "Outline"),
+            Style.entries.indexOf(remember(rev, selected) { prefs.style(selected.kind) }),
+        ) {
+            prefs.setStyle(selected.kind, Style.entries[it])
+            onChange()
+        }
+
+        when (selected.kind) {
+            Kind.WEATHER -> {
+                Label("Forecast")
+                Segmented(listOf("5-day", "Hourly"), if (remember(rev) { prefs.hourlyRow }) 1 else 0) {
+                    prefs.hourlyRow = it == 1
+                    onChange()
+                }
+                Label("Chart")
+                Segmented(listOf("Sparkline", "Daylight arc"), Detail.entries.indexOf(remember(rev) { prefs.detail })) {
+                    prefs.detail = Detail.entries[it]
+                    onChange()
+                }
+            }
+            Kind.CLOCK -> {
+                val second = remember(rev) { prefs.secondZone }
+                Label("Second zone")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("None", selected = second.isEmpty()) { prefs.secondZone = ""; onChange() }
+                    QUICK_ZONES.forEach { (id, label) -> Chip(label, selected = id == second) { prefs.secondZone = id; onChange() } }
+                    Chip("More\u2026", selected = second.isNotEmpty() && QUICK_ZONES.none { it.first == second }) {
+                        onOpenSecondZone()
+                    }
+                }
+            }
+            Kind.NEWS -> {
+                val count = remember(rev) { NewsRepo.load(ctx).size }
+                if (count > 0) Text("$count stories \u00B7 updates every 3 h", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
+                SecondaryPill("Open reader") { ctx.startActivity(NewsActivity.intent(ctx)) }
+            }
+            Kind.PULSE -> {
+                SecondaryPill("Open live monitor") { ctx.startActivity(PulseActivity.intent(ctx)) }
+            }
+            Kind.AGENDA, Kind.HERO -> Unit
+        }
+
+        Spacer(Modifier.height(2.dp))
+        PrimaryPill(selected.primaryAdd.first) {
+            note = if (pin(ctx, selected.primaryAdd.second)) "" else "Long-press the home screen \u2192 Widgets \u2192 Nightshore."
+        }
+        selected.secondaryAdd?.let { (label, receiver) ->
+            SecondaryPill(label) {
+                note = if (pin(ctx, receiver)) "" else "Long-press the home screen \u2192 Widgets \u2192 Nightshore."
+            }
+        }
+        if (note.isNotEmpty()) Text(note, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
     }
-    if (kind == Kind.PULSE) {
-        PillButton("Open live monitor") { ctx.startActivity(PulseActivity.intent(ctx)) }
+}
+
+@Composable
+private fun SettingsTab(
+    prefs: Prefs,
+    rev: Int,
+    locStatus: String,
+    onOpenLocation: () -> Unit,
+    onOpenPrimaryZone: () -> Unit,
+    onAllowCalendar: () -> Unit,
+    onRestyle: () -> Unit,
+    onRefetch: () -> Unit,
+    onRev: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    Card("Location & time") {
+        val summary = remember(rev) { locationSummary(ctx, prefs) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onOpenLocation)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Location", color = Ui.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter)
+                Text(summary, color = if (summary == "Not set") Ui.cream else Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
+            }
+            Text("Change", color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
+        }
+        if (locStatus.isNotEmpty()) Text(locStatus, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
+
+        Label("Units")
+        Segmented(listOf("\u00B0C", "\u00B0F"), if (remember(rev) { prefs.fahrenheit }) 1 else 0) {
+            prefs.fahrenheit = it == 1
+            onRefetch()
+        }
+
+        Label("Time zone")
+        val primaryZone = remember(rev) { prefs.primaryZone }
+        val modeIdx = when (primaryZone) {
+            "" -> 0
+            Prefs.ZONE_WEATHER -> 1
+            else -> 2
+        }
+        Segmented(listOf("Phone", "City", "Custom"), modeIdx) { idx ->
+            when (idx) {
+                0 -> { prefs.primaryZone = ""; onRestyle() }
+                1 -> { prefs.primaryZone = Prefs.ZONE_WEATHER; onRestyle() }
+                2 -> onOpenPrimaryZone()
+            }
+        }
+        val effectiveZone = remember(rev) { TimeFmt.displayZone(ctx) }
+        val effectiveOffset = remember(rev) { formatOffset(effectiveZone.rules.getOffset(Instant.now()).totalSeconds) }
+        Text(
+            "${effectiveZone.id.replace('_', ' ')} ($effectiveOffset)",
+            color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter,
+        )
     }
-    if (kind == Kind.AGENDA || kind == Kind.HERO) {
-        Text("Uses ticked calendars below.", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
+
+    Card("Calendars") {
+        if (!remember(rev) { hasPerm(ctx, Manifest.permission.READ_CALENDAR) }) {
+            SecondaryPill("Allow calendar access", onClick = onAllowCalendar)
+        } else {
+            val calendars = remember(rev) { AgendaRepo.calendars(ctx) }
+            val hidden = remember(rev) { prefs.hiddenCalendars }
+            if (calendars.isEmpty()) {
+                Text(
+                    "No synced calendars found. For Outlook: Settings \u2192 account \u2192 Sync calendars.",
+                    color = Ui.cream, fontSize = 12.5.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
+                )
+            }
+            calendars.forEach { cal ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(cal.id !in hidden, role = Role.Checkbox) {
+                            prefs.hiddenCalendars = if (cal.id in hidden) hidden - cal.id else hidden + cal.id
+                            onRestyle()
+                        }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = cal.id !in hidden, onCheckedChange = null,
+                        colors = CheckboxDefaults.colors(checkedColor = Ui.accent, uncheckedColor = Ui.text2, checkmarkColor = Ui.night),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(cal.color)))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(cal.name, color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter)
+                        if (cal.account.isNotBlank()) Text(cal.account, color = Ui.text2, fontSize = 11.5.sp, fontFamily = Ui.inter, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+
+    Card("Appearance") {
+        Label("Colors")
+        Segmented(listOf("System", "Classic"), if (remember(rev) { prefs.matchSystem }) 0 else 1) {
+            prefs.matchSystem = it == 0
+            Ink.load(ctx)
+            Refresher.redrawAsync(ctx)
+            (ctx as? android.app.Activity)?.recreate()
+        }
+        var alpha by remember(rev) { mutableFloatStateOf(prefs.glassAlpha.toFloat()) }
+        Label("Glass opacity: ${alpha.toInt()}%")
+        Slider(
+            value = alpha,
+            onValueChange = { alpha = it },
+            onValueChangeFinished = { prefs.glassAlpha = alpha.toInt(); onRestyle() },
+            valueRange = 45f..60f,
+            colors = SliderDefaults.colors(thumbColor = Ui.accent, activeTrackColor = Ui.accent, inactiveTrackColor = Ui.surface),
+        )
+        ToggleRow("Animations", "Off by default to save battery.", remember(rev) { prefs.widgetMotion }) { on ->
+            prefs.widgetMotion = on
+            onRestyle()
+        }
+    }
+
+    WallpaperCard(rev = rev, prefs = prefs, onChanged = onRev)
+
+    Card("About") {
+        val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
+        val weatherAt = remember(rev) { prefs.weatherAt }
+        val newsAt = remember(rev) { NewsRepo.fetchedAt(ctx) }
+        val fmt = remember(rev) { TimeFmt(ctx, TimeFmt.displayZone(ctx)) }
+        var refreshState by remember { mutableStateOf("") }
+        var refreshing by remember { mutableStateOf(false) }
+
+        Text("Nightshore $version \u00B7 GPL-3.0-or-later", color = Ui.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter)
+        Text("No telemetry \u00B7 no AI \u00B7 no ads \u00B7 no payments", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
+        Row(Modifier.fillMaxWidth()) {
+            Text("Weather (Open-Meteo)", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
+            Text(if (weatherAt == 0L) "Never" else fmt.time(weatherAt), color = Ui.text, fontSize = 12.sp, style = Ui.tnum)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text("Briefing (HuggingNews)", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
+            Text(if (newsAt == 0L) "Never" else fmt.time(newsAt), color = Ui.text, fontSize = 12.sp, style = Ui.tnum)
+        }
+        SecondaryPill(if (refreshing) "Refreshing\u2026" else "Refresh all") {
+            if (!refreshing) {
+                refreshing = true
+                refreshState = ""
+                scope.launch {
+                    val ok = runCatching { Refresher.refresh(ctx, force = true) }.isSuccess
+                    refreshing = false
+                    refreshState = if (ok) "Updated." else "Refresh failed."
+                    onRev()
+                }
+            }
+        }
+        if (refreshState.isNotEmpty()) Text(refreshState, color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter)
+        SubtleAction("Source code on GitHub") {
+            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MahmoudUwk/nightshore"))) }
+        }
     }
 }
 
@@ -671,7 +789,7 @@ private fun LocationSearchBox(
         val found = withContext(Dispatchers.IO) { runCatching { WeatherRepo.search(trimmed) } }
         if (query.trim() != trimmed) return
         results = found.getOrDefault(emptyList())
-        status = if (found.isFailure) "Search failed. Check the connection and try again." else if (results.isEmpty()) "No place by that name." else ""
+        status = if (found.isFailure) "Search failed." else if (results.isEmpty()) "No matches." else ""
     }
 
     LaunchedEffect(query) {
@@ -690,22 +808,32 @@ private fun LocationSearchBox(
         placeholder = { Text("London or 51.50, -0.12", fontFamily = Ui.inter, color = Ui.text2, maxLines = 1) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { scope.launch { runSearch(query) } }),
-        trailingIcon = {
-            Text("Search", color = Ui.accent, fontSize = 13.sp, fontFamily = Ui.inter,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { scope.launch { runSearch(query) } }.padding(12.dp))
-        },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { query = ""; results = emptyList(); status = "" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("\u00D7", color = Ui.text2, fontSize = 20.sp, fontFamily = Ui.inter) }
+            }
+        } else null,
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = Ui.text, unfocusedTextColor = Ui.text, focusedBorderColor = Ui.accent, unfocusedBorderColor = Ui.border,
             focusedLabelColor = Ui.accent, unfocusedLabelColor = Ui.text2, cursorColor = Ui.accent,
         ),
         shape = RoundedCornerShape(14.dp),
     )
-    if (status.isNotEmpty()) Text(status, color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
+    if (status.isNotEmpty()) Text(status, color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
     results.forEach { place ->
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) {
-                results = emptyList(); query = ""; status = ""; onPickPlace(place)
-            }.padding(horizontal = 8.dp, vertical = 8.dp),
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button) {
+                    results = emptyList(); query = ""; status = ""; onPickPlace(place)
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(place.name, color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium)
             Text(place.detail, color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
@@ -715,32 +843,32 @@ private fun LocationSearchBox(
 
 @Composable
 private fun LocationPickerDialog(
-    currentLabel: String,
+    autoLocation: Boolean,
+    allowed: Boolean,
+    onToggleAuto: (Boolean) -> Unit,
+    onLocateNow: () -> Unit,
     onPickPlace: (Place) -> Unit,
-    onUseDevice: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
                 .fillMaxWidth(0.92f)
+                .heightIn(max = 560.dp)
                 .clip(RoundedCornerShape(26.dp))
                 .background(Ui.sheet)
                 .border(1.dp, Ui.border, RoundedCornerShape(26.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Set weather location", color = Ui.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
-                Text(
-                    "Close", color = Ui.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onDismiss).padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+                Text("Location", color = Ui.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
+                HeaderAction("Close", onClick = onDismiss)
             }
-            Text("City, postal name, or lat, lon.",
-                color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
-            LocationSearchBox(label = "City or lat, lon ($currentLabel)", autoFocus = true, onPickPlace = onPickPlace)
-            PillButton("Use phone location", onClick = onUseDevice)
+            LocationSearchBox(label = "Search city or lat, lon", autoFocus = true, onPickPlace = onPickPlace)
+            ToggleRow("Use phone location", if (allowed) "Approximate fix on demand." else "Needs location permission.", autoLocation, onChange = onToggleAuto)
+            SecondaryPill(if (autoLocation && allowed) "Locate now" else "Use phone location", onClick = onLocateNow)
         }
     }
 }
@@ -754,7 +882,9 @@ private fun TimeZonePickerDialog(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val zones = remember { allZones() }
+    val zones by produceState<List<ZoneOption>>(initialValue = emptyList()) {
+        value = withContext(Dispatchers.Default) { allZones() }
+    }
     var search by remember { mutableStateOf("") }
     val timePattern = remember(ctx) {
         if (android.text.format.DateFormat.is24HourFormat(ctx)) DateTimeFormatter.ofPattern("H:mm")
@@ -783,22 +913,19 @@ private fun TimeZonePickerDialog(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Ui.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
-                Text(
-                    "Close", color = Ui.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onDismiss).padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+                HeaderAction("Close", onClick = onDismiss)
             }
             OutlinedTextField(
                 value = search, onValueChange = { search = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Search city, region, or UTC offset\u2026", fontFamily = Ui.inter, color = Ui.text2) },
+                placeholder = { Text("Search city, region, or UTC offset", fontFamily = Ui.inter, color = Ui.text2) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Ui.text, unfocusedTextColor = Ui.text, focusedBorderColor = Ui.accent, unfocusedBorderColor = Ui.border, cursorColor = Ui.accent,
                 ),
                 shape = RoundedCornerShape(14.dp),
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (isPrimary) {
-                    Chip("Follow phone", selected = currentId == "") { onPick("") }
+                    Chip("Phone", selected = currentId == "") { onPick("") }
                     Chip("Weather city", selected = currentId == Prefs.ZONE_WEATHER) { onPick(Prefs.ZONE_WEATHER) }
                 } else {
                     Chip("None", selected = currentId == "") { onPick("") }
@@ -811,6 +938,7 @@ private fun TimeZonePickerDialog(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (selected) Ui.accent.copy(alpha = 0.14f) else Color.Transparent)
                             .clickable(role = Role.Button) { onPick(z.id) }
@@ -819,7 +947,7 @@ private fun TimeZonePickerDialog(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(z.city, color = if (selected) Ui.accent else Ui.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter)
-                            Text("${z.region}  \u00B7  ${z.offsetLabel}", color = Ui.text2, fontSize = 12.sp, style = Ui.tnum)
+                            Text("${z.region} \u00B7 ${z.offsetLabel}", color = Ui.text2, fontSize = 12.sp, style = Ui.tnum)
                         }
                         Text(localNow, color = if (selected) Ui.accent else Ui.text2, fontSize = 13.sp, style = Ui.tnum)
                     }
@@ -833,7 +961,7 @@ private fun TimeZonePickerDialog(
 private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var targetIdx by remember { mutableIntStateOf(2) } // 0 = Home, 1 = Lock, 2 = Both
+    var targetIdx by remember { mutableIntStateOf(2) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val hasVideo = remember(rev) { WallpaperHelper.hasVideo(ctx) }
@@ -846,13 +974,13 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
                 Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
                     .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(ctx, CustomVideoWallpaper::class.java)),
             )
-        }.onFailure { status = "Your device doesn\u2019t support live wallpapers." }
+        }.onFailure { status = "Live wallpapers aren\u2019t supported on this device." }
     }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
-        status = "Setting image wallpaper\u2026"
+        status = "Applying image\u2026"
         val flags = when (targetIdx) {
             0 -> WallpaperManager.FLAG_SYSTEM
             1 -> WallpaperManager.FLAG_LOCK
@@ -861,10 +989,7 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         scope.launch {
             val res = withContext(Dispatchers.IO) { WallpaperHelper.setImage(ctx, uri, flags) }
             busy = false
-            status = res.fold(
-                onSuccess = { "Wallpaper updated." },
-                onFailure = { it.message ?: "Couldn\u2019t set that image." },
-            )
+            status = res.fold(onSuccess = { "Wallpaper updated." }, onFailure = { it.message ?: "Couldn\u2019t set image." })
             onChanged()
         }
     }
@@ -872,63 +997,56 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
-        status = "Stripping audio and saving video\u2026"
+        status = "Preparing silent video\u2026"
         scope.launch {
             val res = withContext(Dispatchers.IO) { WallpaperHelper.importVideo(ctx, uri) }
             busy = false
             res.fold(
-                onSuccess = { info ->
-                    status = if (info.audioStripped) "Audio removed. Tap Preview to apply." else "Saved silent video. Tap Preview to apply."
+                onSuccess = {
+                    status = ""
                     onChanged()
                     openLivePicker()
                 },
-                onFailure = {
-                    status = it.message ?: "Couldn\u2019t use that video."
-                },
+                onFailure = { status = it.message ?: "Couldn\u2019t use video." },
             )
         }
     }
 
     Card("Wallpaper") {
-        Text(
-            "Image (\u226425 MB) or video (\u2264100 MB, \u226460 s). Audio stripped; stops when hidden.",
-            color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
-        )
+        Label("Image")
         Segmented(listOf("Home", "Lock", "Both"), targetIdx) { targetIdx = it }
+        SecondaryPill("Choose image") {
+            if (!busy) pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+
+        Spacer(Modifier.height(2.dp))
+        Label("Silent video")
+        if (hasVideo) {
+            Text(
+                (if (activeLive) "Active \u00B7 " else "") + summary.ifBlank { "Video ready" },
+                color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter,
+            )
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.weight(1f)) {
-                PillButton("Choose image") {
-                    if (!busy) pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                SecondaryPill(if (hasVideo) "Replace video" else "Choose video") {
+                    if (!busy) pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                 }
             }
-            Box(Modifier.weight(1f)) {
-                PillButton("Choose video") {
-                    if (!busy) pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+            if (hasVideo) {
+                Box(Modifier.weight(1f)) {
+                    PrimaryPill("Apply") { openLivePicker() }
                 }
             }
         }
         if (hasVideo) {
-            Text(
-                buildString {
-                    if (activeLive) append("Active \u00B7 ")
-                    append(summary.ifBlank { "Saved video ready" })
-                },
-                color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    PillButton("Preview & apply") { openLivePicker() }
-                }
-                Box(Modifier.weight(1f)) {
-                    PillButton("Remove video") {
-                        WallpaperHelper.clearVideo(ctx)
-                        status = "Saved video deleted."
-                        onChanged()
-                    }
-                }
+            SubtleAction("Remove saved video") {
+                WallpaperHelper.clearVideo(ctx)
+                status = "Video removed."
+                onChanged()
             }
         }
-        if (status.isNotEmpty()) Text(status, color = Ui.cream, fontSize = 12.5.sp, fontFamily = Ui.inter)
+        if (status.isNotEmpty()) Text(status, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
     }
 }
 
@@ -945,6 +1063,24 @@ private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
+private fun CalloutRow(message: String, action: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Ui.cream.copy(alpha = 0.10f))
+            .border(1.dp, Ui.cream.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(message, color = Ui.cream, fontSize = 13.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
+        Text(action, color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
+    }
+}
+
+@Composable
 private fun Label(text: String) {
     Text(text, color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter, modifier = Modifier.padding(top = 2.dp))
 }
@@ -957,12 +1093,18 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
             val fill by animateColorAsState(if (on) Ui.surface else Color.Transparent, tween(180), label = "segment")
             val ink by animateColorAsState(if (on) Ui.accent else Ui.text2, tween(180), label = "segmentText")
             Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(fill)
-                    .selectable(selected = on, role = Role.RadioButton) { onSelect(i) }.padding(vertical = 11.dp),
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(fill)
+                    .selectable(selected = on, role = Role.RadioButton) { onSelect(i) }
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, color = ink, fontSize = 13.sp, fontFamily = Ui.inter,
-                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -970,8 +1112,10 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
 
 @Composable
 private fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(checked, role = Role.Switch, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Ui.text, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium)
             Text(sub, color = Ui.text2, fontSize = 12.sp, lineHeight = 16.sp, fontFamily = Ui.inter)
@@ -990,17 +1134,62 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val fill by animateColorAsState(if (selected) Ui.accent.copy(alpha = 0.16f) else Color.Transparent, tween(180), label = "chip")
     val ink by animateColorAsState(if (selected) Ui.accent else Ui.text2, tween(180), label = "chipText")
     Box(
-        Modifier.clip(RoundedCornerShape(50)).background(fill)
+        Modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(50))
+            .background(fill)
             .border(1.dp, if (selected) Ui.accent.copy(alpha = 0.5f) else Ui.border, RoundedCornerShape(50))
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 15.dp),
+        contentAlignment = Alignment.Center,
     ) { Text(label, color = ink, fontSize = 13.sp, fontFamily = Ui.inter, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) }
 }
 
 @Composable
-private fun PillButton(label: String, onClick: () -> Unit) {
+private fun PrimaryPill(label: String, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Ui.accent.copy(alpha = 0.14f))
-            .border(1.dp, Ui.accent.copy(alpha = 0.4f), RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 13.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Ui.accent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Ui.accent, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.SemiBold) }
+    ) { Text(label, color = Ui.night, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+@Composable
+private fun SecondaryPill(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Ui.accent.copy(alpha = 0.12f))
+            .border(1.dp, Ui.accent.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Ui.accent, fontSize = 13.5.sp, fontFamily = Ui.inter, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+@Composable
+private fun SubtleAction(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Ui.text2, fontSize = 13.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium) }
+}
+
+@Composable
+private fun HeaderAction(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Ui.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter) }
 }

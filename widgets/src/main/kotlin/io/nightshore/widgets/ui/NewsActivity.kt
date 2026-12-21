@@ -34,6 +34,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -306,6 +307,7 @@ private fun Reader(items: List<NewsItem>, start: Int, now: Long, onBack: () -> U
                 Spacer(Modifier.height(8.dp))
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Ui.accent.copy(alpha = 0.14f))
+                        .border(1.dp, Ui.accent.copy(alpha = 0.35f), RoundedCornerShape(50))
                         .clickable(role = Role.Button) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.link))) } }
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center,
@@ -323,7 +325,7 @@ private fun Reader(items: List<NewsItem>, start: Int, now: Long, onBack: () -> U
 private fun RefreshButton(spinning: Boolean, onClick: () -> Unit) {
     val turn by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(850, easing = LinearEasing)), label = "turn")
     Box(
-        Modifier.size(44.dp).clip(CircleShape).background(Ui.accent.copy(alpha = 0.12f))
+        Modifier.size(48.dp).clip(CircleShape).background(Ui.accent.copy(alpha = 0.12f))
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Refresh" },
         contentAlignment = Alignment.Center,
     ) {

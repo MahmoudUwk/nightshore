@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 (2026-12-21)
+- **Two-tab redesign (`Widgets` | `Settings`)**: widget chips are now strictly scoped to that widget's preview, options, and pin buttons — no more global cards repeated under every widget.
+- **Zero duplicate controls**: Location, Units, and primary Time zone live solely in **Settings → Location & time** (with modal scrollable picker + clear `×` button); Outlook hint shows only when no calendars are synced; Image target (`Home / Lock / Both`) is scoped clearly above **Choose image** only; Video shows `Choose video` / `Replace video`, `Apply`, and subtle `Remove saved video`.
+- **Visual hierarchy & polish**: distinct `PrimaryPill`, `SecondaryPill`, and `SubtleAction` styles; theme-derived preview stage sized proportionally to each widget; `≥48 dp` touch targets; off-main-thread IANA zone loading; Glass opacity redraws on release; `Refresh all` reports feedback; minor polish in `HourlyActivity`, `NewsActivity`, and `PulseActivity`.
+
 ## 0.1.2 (2026-12-21)
 - Tapping **Calendar access needed** on Agenda or Dashboard now opens Android's native `READ_CALENDAR` permission prompt directly (via `CalendarPermissionActivity`, falling back to App Info if permanently denied) and redraws widgets immediately when granted.
 - Simplified and shortened text across all Settings cards, widget descriptions, and dialogs.
