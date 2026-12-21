@@ -135,6 +135,7 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.Flip -> actionRunCallback<FlipCallback>()
     Act.Pulse -> actionStartActivity(PulseActivity.intent(ctx))
     Act.PulseRefresh -> actionRunCallback<PulseRefreshCallback>()
+    Act.PulseToggleLive -> actionRunCallback<PulseToggleLiveCallback>()
     is Act.OpenStory -> actionStartActivity(NewsActivity.intent(ctx, act.link.ifEmpty { null }))
     is Act.OpenEvent -> actionStartActivity(LinkActivity.intent(ctx, "event/${act.id}/${act.begin}/${act.end}/${act.calendarId}"))
 }
@@ -420,9 +421,14 @@ class AgendaReceiver : BaseReceiver(AgendaWidget())
 class HeroReceiver : BaseReceiver(HeroWidget())
 class ClockReceiver : BaseReceiver(ClockWidget())
 class NewsReceiver : BaseReceiver(NewsWidget())
-class PulseReceiver : BaseReceiver(PulseWidget())
+class PulseReceiver : BaseReceiver(PulseWidget()) {
+    override fun onDisabled(context: Context) {
+        PulseLiveService.stop(context)
+        super.onDisabled(context)
+    }
+}
 
-/** Updates the System Pulse widget immediately when the charger is plugged in or removed. */
+/** Updates the System Pulse widget immediately when power changes or the app updates. */
 class PowerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
@@ -431,6 +437,9 @@ class PowerReceiver : BroadcastReceiver() {
             try {
                 if (GlanceAppWidgetManager(app).getGlanceIds(PulseWidget::class.java).isNotEmpty()) {
                     Refresher.redrawPulse(app)
+                    if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && Prefs(app).pulseLive) {
+                        PulseLiveService.start(app)
+                    }
                 }
             } finally {
                 pending.finish()
@@ -448,6 +457,14 @@ class RefreshCallback : ActionCallback {
 class PulseRefreshCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         Refresher.redrawPulse(context.applicationContext)
+    }
+}
+
+class PulseToggleLiveCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val app = context.applicationContext
+        PulseLiveService.toggle(app)
+        Refresher.redrawPulse(app)
     }
 }
 

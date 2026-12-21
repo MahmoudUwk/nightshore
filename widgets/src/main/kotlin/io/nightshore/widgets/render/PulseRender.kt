@@ -32,9 +32,11 @@ object PulseRender {
     fun render(ctx: Context, w: Float, h: Float, style: Style, snap: PulseSnapshot): Rendered {
         val p = Pane(ctx, w, h, style)
         p.background()
-        val fahrenheit = Prefs(ctx).fahrenheit
-        if (h < 118f) compact(p, snap, fahrenheit)
-        else full(p, snap, fahrenheit)
+        val prefs = Prefs(ctx)
+        val fahrenheit = prefs.fahrenheit
+        val live = prefs.pulseLive
+        if (h < 118f) compact(p, snap, fahrenheit, live)
+        else full(p, snap, fahrenheit, live)
         val desc = "System Pulse, battery ${snap.batteryPct} percent ${snap.batteryStatus}, " +
             "CPU ${snap.cpuPct} percent, RAM ${snap.ramPct} percent, " +
             "temperature ${PulseRepo.formatTemp(snap.tempC, fahrenheit)}"
@@ -42,7 +44,7 @@ object PulseRender {
     }
 
     /** Single-row compact telemetry strip. */
-    private fun compact(p: Pane, snap: PulseSnapshot, fahrenheit: Boolean) {
+    private fun compact(p: Pane, snap: PulseSnapshot, fahrenheit: Boolean, live: Boolean) {
         val pad = p.pad
         val cy = p.h / 2f
         val liveColor = if (snap.isCharging) Ink.CREAM else Ink.ACCENT
@@ -50,14 +52,16 @@ object PulseRender {
         val dotX = pad + 6f
         p.c.drawCircle(dotX, cy - 11f, 2.3f, p.fill(liveColor))
         p.fx(FxKind.BEACON, dotX - 9f, cy - 20f, 18f, 18f, liveColor, always = true)
+        p.hit(0f, 0f, 52f, p.h, Act.PulseToggleLive)
 
         val pctP = p.tp(30f, Ink.TEXT, 320, display = true)
         val pctStr = "${snap.batteryPct}%"
         p.text(pctStr, pad + 13f, cy + 5f, pctP)
         val leftW = max(84f, 13f + pctP.measureText(pctStr) + 6f)
         val sub = if (snap.isCharging && snap.powerW >= 0.1f) "${snap.batteryStatus} \u00B7 ${PulseRepo.formatPower(snap.powerW)}"
-        else snap.batteryStatus
-        p.text(p.fit(sub, p.tp(10f, p.text2, 500), leftW), pad, cy + 19f, p.tp(10f, p.text2, 500))
+        else if (live) "LIVE \u00B7 ${snap.batteryStatus}" else snap.batteryStatus
+        p.text(p.fit(sub, p.tp(10f, if (live && !snap.isCharging) Ink.ACCENT else p.text2, 560), leftW), pad, cy + 19f,
+            p.tp(10f, if (live && !snap.isCharging) Ink.ACCENT else p.text2, 560))
 
         // Compact battery bar under left block
         val barY = cy + 25f
@@ -88,26 +92,51 @@ object PulseRender {
     }
 
     /** Standard 2-row and expanded 3+ row System Pulse card. */
-    private fun full(p: Pane, snap: PulseSnapshot, fahrenheit: Boolean) {
+    private fun full(p: Pane, snap: PulseSnapshot, fahrenheit: Boolean, live: Boolean) {
         val pad = p.pad
         val top = if (p.style == Style.TRANSPARENT) 5f else 12f
         val fmt = TimeFmt(p.ctx, TimeFmt.displayZone(p.ctx))
         val liveColor = if (snap.isCharging) Ink.CREAM else Ink.ACCENT
 
-        // ── Masthead: live beacon + title on left, timestamp + refresh button on right
+        // ── Masthead: beacon + title on left, LIVE/AUTO toggle pill + time + refresh button on right
         val btn = 22f
         val headY = top + btn / 2f
         val rx = p.w - pad - btn / 2f
         refreshButton(p, rx, headY, btn)
-        p.hit(rx - btn / 2f - 18f, 0f, btn + pad + 18f, top + btn + 14f, Act.PulseRefresh)
+        p.hit(rx - btn / 2f - 4f, 0f, btn + pad + 4f, top + btn + 12f, Act.PulseRefresh)
+
+        val pillH = 19f
+        val pillLabel = if (live) "LIVE" else "AUTO"
+        val pillTint = if (live) (if (snap.isCharging) Ink.CREAM else Ink.ACCENT) else p.text2
+        val pillP = p.tp(9.5f, pillTint, 700, spacing = 0.08f)
+        val pillW = pillP.measureText(pillLabel) + pillH * 0.9f
+        val pillRight = rx - btn / 2f - 7f
+        val pillX = pillRight - pillW
+        val pillY = headY - pillH / 2f
+        p.c.drawRoundRect(
+            RectF(pillX, pillY, pillRight, pillY + pillH), pillH / 2f, pillH / 2f,
+            p.fill(Ink.a(pillTint, if (live) (if (p.floating) 0.28f else 0.18f) else 0.08f)),
+        )
+        p.c.drawRoundRect(
+            RectF(pillX, pillY, pillRight, pillY + pillH), pillH / 2f, pillH / 2f,
+            p.stroke(Ink.a(pillTint, if (live) 0.58f else 0.28f), 0.9f, shadow = false),
+        )
+        p.text(pillLabel, pillX + pillW / 2f + 0.3f, headY + pillP.textSize * 0.355f, pillP, Paint.Align.CENTER)
+        p.hit(pillX - 6f, 0f, pillW + 10f, top + btn + 12f, Act.PulseToggleLive)
 
         val dotX = pad + 7f
         p.c.drawCircle(dotX, headY, 2.4f, p.fill(liveColor))
         p.fx(FxKind.BEACON, dotX - 10f, headY - 10f, 20f, 20f, liveColor, always = true)
 
         val titleP = p.tp(12.5f, Ink.TEXT, 640)
-        p.text("System Pulse", pad + 18f, headY + 4.4f, titleP)
-        p.text(fmt.time(snap.sampledAt), rx - btn / 2f - 8f, headY + 4.2f, p.tp(10.5f, p.text2, 480), Paint.Align.RIGHT)
+        val titleX = pad + 18f
+        p.text("System Pulse", titleX, headY + 4.4f, titleP)
+        val timeP = p.tp(10f, p.text2, 480)
+        val timeStr = fmt.time(snap.sampledAt)
+        val roomForTime = pillX - 8f - (titleX + titleP.measureText("System Pulse") + 6f)
+        if (timeP.measureText(timeStr) <= roomForTime) {
+            p.text(timeStr, pillX - 7f, headY + 4.0f, timeP, Paint.Align.RIGHT)
+        }
 
         // ── Hero battery % + status + live CPU micro-sparkline
         val heroY = top + btn + 10f

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 (2026-12-21)
+- Added a tappable **`LIVE` / `AUTO`** toggle pill directly on the **System Pulse** widget (also mirrored under **Widgets → Pulse**).
+- **`LIVE`** starts a lightweight, screen-on-only `PulseLiveService` (`foregroundServiceType="specialUse"`, silent `IMPORTANCE_MIN` notification with **Stop** action) sampling every 5 s, skipping unchanged redraws, pausing completely on `SCREEN_OFF`, and stopping automatically when the widget is removed.
+- **`AUTO`** (default) uses zero foreground service and zero notification.
+
 ## 0.1.5 (2026-12-21)
 - Fixed System Pulse charging shimmer dropping out while plugged in at 100% / charge-hold (`BATTERY_STATUS_NOT_CHARGING`): now stays consistently active whenever `plugged != 0` (labeled `"Plugged"` instead of `"Not charging"`).
 - Fixed `fx_shimmer.xml` `ProgressBar` min-size constraints, brightened `avd_charge_shimmer.xml`, widened the refresh button hit target, and registered `MY_PACKAGE_REPLACED` so Pulse refreshes right after an app update.

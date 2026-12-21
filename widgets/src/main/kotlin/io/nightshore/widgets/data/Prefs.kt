@@ -94,6 +94,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("widget_motion", false)
         set(v) = sp.edit().putBoolean("widget_motion", v).apply()
 
+    /** Opt-in screen-on-only live updates for the System Pulse widget (off by default). */
+    var pulseLive: Boolean
+        get() = sp.getBoolean("pulse_live", false)
+        set(v) = sp.edit().putBoolean("pulse_live", v).apply()
+
     var weatherJson: String?
         get() = sp.getString("weather_json", null)
         set(v) = sp.edit().putString("weather_json", v).apply()

@@ -585,6 +585,10 @@ private fun WidgetsTab(
                 SecondaryPill("Open reader") { ctx.startActivity(NewsActivity.intent(ctx)) }
             }
             Kind.PULSE -> {
+                ToggleRow("Live updates", "Every 5 s while screen is on.", remember(rev) { prefs.pulseLive }) { on ->
+                    io.nightshore.widgets.widget.PulseLiveService.setEnabled(ctx, on)
+                    onChange()
+                }
                 SecondaryPill("Open live monitor") { ctx.startActivity(PulseActivity.intent(ctx)) }
             }
             Kind.AGENDA, Kind.HERO -> Unit

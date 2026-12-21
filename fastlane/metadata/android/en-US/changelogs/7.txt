@@ -1,0 +1,3 @@
+- Added a LIVE / AUTO toggle pill right on the System Pulse widget (also mirrored in Widgets → Pulse).
+- LIVE runs a lightweight screen-on-only foreground service updating every 5 s (quiet IMPORTANCE_MIN notification with Stop button, pauses completely on screen off, skips unchanged redraws, stops if widget is removed).
+- AUTO (default) keeps zero background service: updates every 15 min, on plug/unplug, or on refresh tap.
