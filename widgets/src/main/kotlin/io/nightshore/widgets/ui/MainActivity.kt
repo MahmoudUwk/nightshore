@@ -804,7 +804,7 @@ private fun SettingsTab(
             }
         }
         if (refreshState.isNotEmpty()) Text(refreshState, color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter)
-        if (Updates.available) ToggleRow("Check for updates", "Asks GitHub once a day when you open the app.", remember(rev) { Updates.enabled(ctx) == true }) { on ->
+        if (Updates.available(ctx)) ToggleRow("Check for updates", "Asks GitHub once a day when you open the app.", remember(rev) { Updates.enabled(ctx) == true }) { on ->
             Updates.setEnabled(ctx, on)
             scope.launch { Updates.check(ctx); onRev() }
             onRev()
@@ -1171,7 +1171,7 @@ private fun Gallery(busy: Boolean, downloading: Pair<String, Int>?, note: String
 @Composable
 private fun UpdateCard(rev: Int, onAnswer: (Boolean) -> Unit) {
     val ctx = LocalContext.current
-    if (!Updates.available) return
+    if (!Updates.available(ctx)) return
     val newer = remember(rev) { Updates.newer(ctx) }
     if (newer != null) Card("Nightshore $newer is out") {
         Text("See what\u2019s new and download it from GitHub.", color = Ui.text2, fontSize = 13.sp, fontFamily = Ui.inter)

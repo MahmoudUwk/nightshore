@@ -81,7 +81,8 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 - Requires JDK 17+ and Android SDK (platform 37.2 / minSdk 31).
 - `./gradlew :widgets:assembleDebug` / `./gradlew :widgets:assembleRelease` (builds unsigned without signing config).
 - Optional signing: `NIGHTSHORE_STORE_FILE`, `NIGHTSHORE_STORE_PASSWORD`, `NIGHTSHORE_KEY_ALIAS`, `NIGHTSHORE_KEY_PASSWORD` env vars or gitignored `keystore.properties`.
-- `-Pnightshore.updateCheck=false` leaves out the update check, for stores that deliver updates themselves.
+- Releases are reproducible: `./gradlew :widgets:assembleRelease` from a tag gives the published APK, apart from its signature.
+- The update check hides itself when an app store installed the app; `-Pnightshore.updateCheck=false` leaves it out altogether.
 - F-Droid-friendly: `GPL-3.0-or-later`, Fastlane metadata in `fastlane/metadata/android/en-US/`, `dependenciesInfo` disabled, OFL licenses in `LICENSES/`.
 
 </details>

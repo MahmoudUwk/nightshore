@@ -10,13 +10,23 @@ import java.net.URL
 
 /**
  * An optional look at GitHub for a newer release: off until the user says yes, at most once a day, only when the
- * app is opened, and it never downloads or installs anything. Builds for stores that deliver updates themselves
- * leave it out with -Pnightshore.updateCheck=false.
+ * app is opened, and it never downloads or installs anything. It does not exist at all when an app store such as
+ * F-Droid installed the app, since that store delivers the updates; the same APK serves both.
  */
 object Updates {
     private const val LATEST = "https://api.github.com/repos/MahmoudUwk/nightshore/releases/latest"
     const val PAGE = "https://github.com/MahmoudUwk/nightshore/releases/latest"
-    val available: Boolean get() = BuildConfig.UPDATE_CHECK
+
+    /** Installers that keep the app up to date themselves. */
+    private val STORES = setOf(
+        "org.fdroid.fdroid", "org.fdroid.basic", "org.fdroid.fdroid.privileged", "com.machiav3lli.fdroid", "com.looker.droidify",
+        "dev.imranr.obtainium", "dev.imranr.obtainium.fdroid", "com.aurora.store", "app.accrescent.client", "com.android.vending",
+    )
+    @Volatile private var fromStore: Boolean? = null
+
+    fun available(ctx: Context): Boolean = BuildConfig.UPDATE_CHECK && !(fromStore ?: runCatching {
+        ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName in STORES
+    }.getOrDefault(false).also { fromStore = it })
 
     /** null until the question has been answered. */
     fun enabled(ctx: Context): Boolean? = Prefs(ctx).sp.let { if (it.contains("update_check")) it.getBoolean("update_check", false) else null }
@@ -25,14 +35,14 @@ object Updates {
 
     /** The newer version found by the last check, or null. */
     fun newer(ctx: Context): String? =
-        if (!available || enabled(ctx) != true) null
+        if (!available(ctx) || enabled(ctx) != true) null
         else Prefs(ctx).sp.getString("update_latest", null)?.takeIf { isNewer(it, BuildConfig.VERSION_NAME) }
 
     /** Asks GitHub if it is allowed to and has not in the last day. */
     suspend fun check(ctx: Context) = withContext(Dispatchers.IO) {
         val sp = Prefs(ctx).sp
         val now = System.currentTimeMillis()
-        if (!available || enabled(ctx) != true || now - sp.getLong("update_at", 0L) in 0 until 86_400_000L) return@withContext
+        if (!available(ctx) || enabled(ctx) != true || now - sp.getLong("update_at", 0L) in 0 until 86_400_000L) return@withContext
         runCatching {
             val c = URL(LATEST).openConnection() as HttpURLConnection
             try {

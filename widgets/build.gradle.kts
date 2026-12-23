@@ -27,9 +27,9 @@ android {
         applicationId = "io.nightshore.widgets"
         minSdk = 31
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.3.0"
-        // Stores that deliver updates themselves (F-Droid) build with -Pnightshore.updateCheck=false.
+        versionCode = 13
+        versionName = "0.3.1"
+        // Already hidden when a store installed the app; -Pnightshore.updateCheck=false leaves it out altogether.
         buildConfigField("boolean", "UPDATE_CHECK", (providers.gradleProperty("nightshore.updateCheck").orNull != "false").toString())
     }
     buildFeatures {

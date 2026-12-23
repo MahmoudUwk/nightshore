@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1 (2026-12-23)
+- The optional update check is no longer offered when an app store such as F-Droid, Neo Store, Droid-ify or Obtainium installed the app, because the store already takes care of updates.
+
 ## 0.3.0 (2026-12-23)
 - **Matches**: every game now sits in its own outlined card, edged in the two teams' colours. Gold marks a game being played, and your favourites stand out from the rest. The full list matches.
 - **Living sky** behind the Weather widget: slow rain, snow, twinkling stars, sun rays and drifting cloud that follow the real conditions, and an aurora now and then on dry nights. It rests between scenes, stops in Battery Saver, and can be switched off under **Settings → Appearance**.
