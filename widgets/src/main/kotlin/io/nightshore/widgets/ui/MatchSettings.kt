@@ -77,13 +77,13 @@ internal fun MatchSettings(rev: Int, onChanged: () -> Unit) {
         Refresher.scope.launch { Refresher.matchesChanged(ctx.applicationContext, refetch); onChanged() }
     }
 
-    if (taste.vipMatters) ToggleRow("VIP", "Only the big international leagues and tournaments. Hides your favourites and local competitions. Also on the widget.", taste.vip) {
+    if (taste.vipMatters) ToggleRow("VIP", "Only the big international leagues and tournaments. Hides your favourites and regional competitions. Also on the widget.", taste.vip) {
         Taste.setVip(ctx, it)
         changed(refetch = false)
     }
 
     Label("Favourite teams")
-    if (taste.teams.isEmpty()) Text("None yet. Favourites always show, whatever the competition.", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
+    if (taste.teams.isEmpty()) Text("None yet. With VIP off, their matches always show, whatever the competition.", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
     else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         taste.teams.forEach { t ->
             FavChip(t) {
@@ -244,7 +244,7 @@ private fun GroupPicker(current: Set<Group>, onDone: (Set<Group>) -> Unit) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             for (niche in listOf(false, true)) {
                 Text(
-                    if (niche) "Local and regional \u00B7 hidden by VIP" else "Worldwide", color = Ui.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                    if (niche) "Regional \u00B7 hidden by VIP" else "Worldwide", color = Ui.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
                     modifier = Modifier.padding(start = 10.dp, top = if (niche) 14.dp else 2.dp, bottom = 4.dp),
                 )
                 Group.entries.filter { it.niche == niche }.forEach { g ->
@@ -254,7 +254,7 @@ private fun GroupPicker(current: Set<Group>, onDone: (Set<Group>) -> Unit) {
                 }
             }
             Text(
-                "Your favourite teams show in every competition, even one that is off here.", color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp,
+                "With VIP off, your favourite teams show in every competition, even one that is off here.", color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp,
                 fontFamily = Ui.inter, modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
             )
         }

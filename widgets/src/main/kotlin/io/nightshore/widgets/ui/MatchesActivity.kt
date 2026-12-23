@@ -206,7 +206,7 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
                     Text(
                         when {
                             refreshing && all.isEmpty() -> "Loading matches\u2026"
-                            taste.vip -> "No big games on this day. VIP is hiding your favourites and local competitions."
+                            taste.vip -> "No big games on this day. VIP is hiding favourites and regional competitions."
                             else -> "No matches from your teams and competitions on this day."
                         },
                         color = Ui.text2, fontSize = 14.sp, fontFamily = Ui.inter, textAlign = TextAlign.Center,

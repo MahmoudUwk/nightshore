@@ -32,8 +32,8 @@ enum class MatchState { PRE, LIVE, POST, OFF }
 enum class CompKind { LEAGUE, CUP, SUPER_CUP, CONTINENTAL, NATIONS, FRIENDLY }
 
 /**
- * Competitions as people choose them in the app. The [niche] ones matter a lot to some and not at all to others:
- * they are off until chosen, and VIP hides them.
+ * Competitions as people choose them in the app. The [niche] ones matter a lot to some and not at all to others,
+ * so VIP, which is on to begin with, hides them.
  */
 enum class Group(val label: String, val niche: Boolean = false) {
     WORLD("World Cup"), NATIONS("Euro, Copa Am\u00E9rica & Nations League"), QUALIFIERS("World Cup & Euro qualifying"),
@@ -215,16 +215,15 @@ class Taste(val teams: List<Fav>, val groups: Set<Group>, val vip: Boolean) {
     fun unfiltered() = Taste(teams, groups, vip = false)
 
     companion object {
-        val DEFAULT_GROUPS: Set<Group> = Group.entries.filter { !it.niche }.toSet()
-
         fun load(ctx: Context): Taste {
             val sp = Prefs(ctx).sp
             val teams = runCatching {
                 val a = JSONArray(sp.getString("fav_teams", "[]"))
                 (0 until a.length()).map { i -> a.getJSONArray(i).let { Fav(it.getString(0), it.getString(1), it.getString(2), it.getString(3), Group.valueOf(it.getString(4))) } }
             }.getOrDefault(emptyList())
-            val groups = sp.getStringSet("match_groups", null)?.mapNotNull { n -> Group.entries.firstOrNull { it.name == n } }?.toSet() ?: DEFAULT_GROUPS
-            return Taste(teams, groups, sp.getBoolean("match_vip", false))
+            val groups = sp.getStringSet("match_groups", null)?.mapNotNull { n -> Group.entries.firstOrNull { it.name == n } }?.toSet() ?: Group.entries.toSet()
+            // On until the switch is touched or a favourite is picked: a favourite that VIP kept hidden would look lost.
+            return Taste(teams, groups, sp.getBoolean("match_vip", teams.isEmpty()))
         }
 
         fun setVip(ctx: Context, on: Boolean) = Prefs(ctx).sp.edit().putBoolean("match_vip", on).apply()
@@ -646,7 +645,9 @@ object MatchPick {
             add(current.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { Football.order(it.comp) }, { it.at })))
         }
         add(next)
-        if (capacity > COMPACT) add(coming.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
+        // In a quiet week a small widget would be empty, so it falls back to whatever the big clubs play next.
+        if (chosen.isEmpty()) add(current.filter { !it.over(now) && bigNames(it) < 0 }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { it.at })))
+        if (capacity > COMPACT || chosen.isEmpty()) add(coming.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
         return chosen.sortedWith(compareBy<Match>({ if (day(it.at) > today) 3 else urgency(it) }, { it.at }, { Football.order(it.comp) }))
     }
 }

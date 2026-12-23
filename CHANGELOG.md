@@ -3,7 +3,7 @@
 ## 0.2.0 (2026-12-23)
 - New **Matches** widget: football fixtures and live scores. One row shows the next big match, two rows the big games, and taller sizes add more of today and the coming days. Each team appears once, on its nearest match. Tap it for every match from yesterday to a week ahead, with scorers, kick-off time and ground.
 - **Make it yours** under **Widgets → Matches**: pick favourite teams from more than 300 clubs and countries, and choose which of 18 competitions to follow. Favourites always show, whatever the competition.
-- **VIP switch** on the widget: ON keeps only the big international leagues and tournaments; OFF brings back your favourites and local competitions.
+- **VIP switch** on the widget: ON (the default) keeps only the big international leagues and tournaments; OFF adds your favourites and regional competitions. It turns off by itself when you pick your first favourite team.
 - Scores come from ESPN's and FIFA's public feeds, only while the widget is placed or in use. They update every minute or two while a match on the widget is being played and the screen is on.
 - **Nightshore live wallpapers**: open **Settings → Wallpaper → Browse**, tap one to download it, and set it. New ones appear without an app update. They come from [nightshore-wallpapers](https://github.com/MahmoudUwk/nightshore-wallpapers), are free to use (CC0) and are made with AI (Google Veo). Each download is checked against its published checksum.
 - **Optional update check**: the app asks once whether it may look on GitHub for a new version. If you say yes, it looks at most once a day when you open the app and shows a card with a link. It never downloads or installs anything by itself. Change it any time in **Settings → About**.
