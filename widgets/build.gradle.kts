@@ -28,7 +28,7 @@ android {
         minSdk = 31
         targetSdk = 37
         versionCode = 13
-        versionName = "0.3.1"
+        versionName = "0.4.0"
         // Already hidden when a store installed the app; -Pnightshore.updateCheck=false leaves it out altogether.
         buildConfigField("boolean", "UPDATE_CHECK", (providers.gradleProperty("nightshore.updateCheck").orNull != "false").toString())
     }

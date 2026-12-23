@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.3.1 (2026-12-23)
+## 0.4.0 (2026-12-23)
+- **Live wallpapers play back and forth**: the video runs forward, then backward, so the loop never jumps. The backward half is made once on your phone when you choose or download a video, which takes from a few seconds to a couple of minutes for a long one, and playing it afterwards is ordinary video playback. Switch it off under **Settings → Wallpaper** for videos that already loop well. For a video saved before this version, switch it on there.
+- **Wallpaper speed**: 0.5×, 0.8×, 1×, 1.5× or 2×.
+- Fixed **Choose image**, which could not set the picture as wallpaper.
 - The optional update check is no longer offered when an app store such as F-Droid, Neo Store, Droid-ify or Obtainium installed the app, because the store already takes care of updates.
 
 ## 0.3.0 (2026-12-23)

@@ -67,7 +67,7 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 | <img src="screenshots/agenda.png" alt="Agenda" width="100%" /> | <img src="screenshots/dashboard.png" alt="Dashboard" width="100%" /> |
 
 - **Live wallpapers** (**Settings → Wallpaper → Browse**): free looping wallpapers from [nightshore-wallpapers](https://github.com/MahmoudUwk/nightshore-wallpapers), downloaded only when you tap one.
-- **Custom Wallpaper** (in Settings): pick any image (`Home` / `Lock` / `Both`, ≤25 MB) or video (≤100 MB, ≤60 s). Audio is stripped losslessly on import; playback stops when hidden and pauses in Battery Saver. *(Measured on Pixel 10a at 720p/24 fps: 0% CPU hidden/Battery Saver, ~0.5% total CPU playing, 0 audio tracks.)*
+- **Custom Wallpaper** (in Settings): pick any image (`Home` / `Lock` / `Both`, ≤25 MB) or video (≤100 MB, ≤60 s). Audio is stripped losslessly on import; playback stops when hidden and pauses in Battery Saver. Videos play forward, then backward, so the loop never jumps, at 0.5× to 2× speed. *(Measured on Pixel 10a at 720p/24 fps: 0% CPU hidden/Battery Saver, ~0.5% total CPU playing, 0 audio tracks.)*
 
 ## Setup
 

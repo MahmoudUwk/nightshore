@@ -68,7 +68,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,6 +90,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -1013,9 +1016,19 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var galleryNote by remember { mutableStateOf("") }
+    var forwardOnly by remember { mutableStateOf<String?>(null) }
     val hasVideo = remember(rev) { WallpaperHelper.hasVideo(ctx) }
     val summary = remember(rev) { prefs.sp.getString("wp_summary", "") ?: "" }
     val activeLive = remember(rev) { WallpaperManager.getInstance(ctx).wallpaperInfo?.packageName == ctx.packageName }
+    val turning by WallpaperHelper.turning.collectAsState()
+    val working = busy || turning != null
+    val bothWays = remember(rev, turning == null) { WallpaperHelper.playsBothWays(ctx) }
+    val speed = remember(rev) { WallpaperHelper.speed(ctx) }
+    val view = LocalView.current
+    DisposableEffect(turning != null) {
+        view.keepScreenOn = turning != null
+        onDispose { view.keepScreenOn = false }
+    }
 
     fun openLivePicker() {
         runCatching {
@@ -1024,6 +1037,18 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
                     .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(ctx, CustomVideoWallpaper::class.java)),
             )
         }.onFailure { status = "Live wallpapers aren\u2019t supported on this device." }
+    }
+
+    /** A new video is saved: give it its backward half if wanted, then offer to set it. */
+    suspend fun finishVideo() {
+        status = ""
+        forwardOnly = null
+        onChanged()
+        if (WallpaperHelper.wantsBothWays(ctx)) {
+            WallpaperHelper.playBothWays(ctx).onFailure { forwardOnly = "${it.message} It loops forward only." }
+            onChanged()
+        }
+        openLivePicker()
     }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -1049,35 +1074,28 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         status = "Preparing silent video\u2026"
         scope.launch {
             val res = withContext(Dispatchers.IO) { WallpaperHelper.importVideo(ctx, uri) }
-            busy = false
             res.fold(
-                onSuccess = {
-                    status = ""
-                    onChanged()
-                    openLivePicker()
-                },
+                onSuccess = { finishVideo() },
                 onFailure = { status = it.message ?: "Couldn\u2019t use video." },
             )
+            busy = false
         }
     }
 
     Card("Wallpaper") {
         Label("Nightshore live wallpapers")
-        Gallery(busy, downloading, galleryNote) { item ->
+        Gallery(working, downloading?.let { (id, p) -> id to (turning?.let { "Preparing ${(it * 100).toInt()}%" } ?: "Downloading $p%") }, galleryNote) { item ->
             busy = true
             galleryNote = ""
             downloading = item.id to 0
             scope.launch {
                 val res = WallpaperGallery.download(ctx, item) { p -> downloading = item.id to (p * 100).toInt() }
-                busy = false
-                downloading = null
                 res.fold(
-                    onSuccess = {
-                        onChanged()
-                        openLivePicker()
-                    },
+                    onSuccess = { finishVideo() },
                     onFailure = { galleryNote = it.message?.takeIf { m -> m.startsWith("The download") } ?: "Couldn\u2019t download it. Check your connection and try again." },
                 )
+                busy = false
+                downloading = null
             }
         }
 
@@ -1085,7 +1103,7 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         Label("Image")
         Segmented(listOf("Home", "Lock", "Both"), targetIdx) { targetIdx = it }
         SecondaryPill("Choose image") {
-            if (!busy) pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            if (!working) pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
 
         Spacer(Modifier.height(2.dp))
@@ -1099,7 +1117,7 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.weight(1f)) {
                 SecondaryPill(if (hasVideo) "Replace video" else "Choose video") {
-                    if (!busy) pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    if (!working) pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                 }
             }
             if (hasVideo) {
@@ -1109,7 +1127,29 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
             }
         }
         if (hasVideo) {
+            ToggleRow(
+                "Play back and forth",
+                turning?.let { "Preparing ${(it * 100).toInt()}%" } ?: forwardOnly ?: "Forward, then backward, so the loop never jumps.",
+                bothWays || turning != null,
+            ) { on ->
+                if (working) return@ToggleRow
+                status = ""
+                forwardOnly = null
+                if (on) scope.launch {
+                    WallpaperHelper.playBothWays(ctx).onFailure { forwardOnly = "${it.message} It loops forward only." }
+                    onChanged()
+                } else {
+                    WallpaperHelper.playForwardOnly(ctx)
+                    onChanged()
+                }
+            }
+            Label("Speed")
+            Segmented(WallpaperHelper.SPEEDS.map { "${it.toString().removeSuffix(".0")}\u00D7" }, WallpaperHelper.SPEEDS.indexOf(speed)) {
+                WallpaperHelper.setSpeed(ctx, WallpaperHelper.SPEEDS[it])
+                onChanged()
+            }
             SubtleAction("Remove saved video") {
+                if (working) return@SubtleAction
                 WallpaperHelper.clearVideo(ctx)
                 status = "Video removed."
                 onChanged()
@@ -1121,7 +1161,7 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
 
 /** Free wallpapers to download. The list is only asked for once this is opened. */
 @Composable
-private fun Gallery(busy: Boolean, downloading: Pair<String, Int>?, note: String, onPick: (GalleryItem) -> Unit) {
+private fun Gallery(busy: Boolean, progress: Pair<String, String>?, note: String, onPick: (GalleryItem) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -1155,7 +1195,7 @@ private fun Gallery(busy: Boolean, downloading: Pair<String, Int>?, note: String
                         }
                         Text(item.title, color = Ui.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
                         Text(
-                            if (downloading?.first == item.id) "Downloading ${downloading.second}%" else "Download \u00B7 ${"%.1f".format(item.bytes / 1_000_000f)} MB", color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter,
+                            if (progress?.first == item.id) progress.second else "Download \u00B7 ${"%.1f".format(item.bytes / 1_000_000f)} MB", color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter,
                             modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
                         )
                     }

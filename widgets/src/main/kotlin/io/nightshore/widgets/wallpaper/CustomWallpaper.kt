@@ -6,24 +6,35 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.ImageDecoder
+import android.hardware.display.DisplayManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.service.wallpaper.WallpaperService
 import android.util.Log
+import android.util.Size
+import android.view.Display
 import android.view.Surface
 import android.view.SurfaceHolder
 import io.nightshore.widgets.data.Prefs
 import io.nightshore.widgets.data.TAG
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -50,10 +61,63 @@ object WallpaperHelper {
     fun videoFile(ctx: Context) = File(dir(ctx), "custom.mp4")
     fun hasVideo(ctx: Context): Boolean = videoFile(ctx).let { it.exists() && it.length() > 0L }
 
+    /** The same video followed by itself backward. It exists only while the wallpaper should play that way. */
+    private fun boomerangFile(ctx: Context) = File(dir(ctx), "boomerang.mp4")
+    fun playsBothWays(ctx: Context): Boolean = boomerangFile(ctx).exists()
+
+    /** What the wallpaper plays. */
+    fun playedFile(ctx: Context): File = boomerangFile(ctx).takeIf { it.exists() } ?: videoFile(ctx)
+
     fun clearVideo(ctx: Context) {
         videoFile(ctx).delete()
+        boomerangFile(ctx).delete()
         val sp = Prefs(ctx).sp
         sp.edit().remove("wp_fps").remove("wp_summary").apply()
+    }
+
+    val SPEEDS = listOf(0.5f, 0.8f, 1f, 1.5f, 2f)
+
+    // A file, because the `:wallpaper` process would keep using the preferences it read when it started.
+    private fun speedFile(ctx: Context) = File(dir(ctx), "speed")
+    fun speed(ctx: Context): Float = runCatching { speedFile(ctx).readText().trim().toFloat() }.getOrNull()?.takeIf { it in SPEEDS } ?: 1f
+    fun setSpeed(ctx: Context, speed: Float) = speedFile(ctx).writeText(speed.toString())
+
+    /** Outlives the screen that started it: making the backward half of a long video takes a while. */
+    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _turning = MutableStateFlow<Float?>(null)
+
+    /** How much of the backward half is done, or null when none is being made. */
+    val turning = _turning.asStateFlow()
+
+    /** Whether new videos should play forward and then backward. */
+    fun wantsBothWays(ctx: Context): Boolean = Prefs(ctx).sp.getBoolean("wp_both_ways", true)
+
+    /** Plays the saved video forward only, which is ready at once. */
+    fun playForwardOnly(ctx: Context) {
+        Prefs(ctx).sp.edit().putBoolean("wp_both_ways", false).apply()
+        boomerangFile(ctx).delete()
+    }
+
+    /** Prepares the saved video to play forward and then backward. Until it is ready, it plays forward only. */
+    suspend fun playBothWays(context: Context): Result<Unit> {
+        val ctx = context.applicationContext
+        if (!_turning.compareAndSet(null, 0f)) return Result.failure(Boomerang.Unplayable("Still working on the last video."))
+        Prefs(ctx).sp.edit().putBoolean("wp_both_ways", true).apply()
+        return worker.async {
+            val tmp = File(dir(ctx), "boomerang.tmp")
+            try {
+                runCatching {
+                    val mode = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).mode
+                    val screen = Size(min(mode.physicalWidth, mode.physicalHeight), max(mode.physicalWidth, mode.physicalHeight))
+                    Boomerang(screen) { _turning.value = it }.write(videoFile(ctx), tmp)
+                    if (!tmp.renameTo(boomerangFile(ctx))) throw Boomerang.Unplayable("Couldn\u2019t save the video.")
+                }.onFailure { Log.w(TAG, "could not make the backward half", it) }
+                    .recoverCatching { throw it as? Boomerang.Unplayable ?: Boomerang.Unplayable("This video can\u2019t be played backward on this phone.") }
+            } finally {
+                tmp.delete()
+                _turning.value = null
+            }
+        }.await()
     }
 
     /** Decodes and scales a picked image safely, then applies it to Home, Lock, or both. */
@@ -103,6 +167,7 @@ object WallpaperHelper {
                 outTmp.copyTo(dest, overwrite = true)
                 outTmp.delete()
             }
+            boomerangFile(ctx).delete()
             val summary = buildString {
                 append("${info.durationSec}s \u00B7 ${info.width}\u00D7${info.height} \u00B7 ${"%.1f".format(info.sizeMb)} MB")
                 append(if (info.audioStripped) " (audio removed)" else " (video only)")
@@ -255,7 +320,7 @@ object WallpaperHelper {
  *  - video-only MP4 (zero audio track, zero audio decoder/output opened);
  *  - hardware video decoder, paused on a frame in Battery Saver (even while visible);
  *  - fully released whenever hidden behind an app or screen-off;
- *  - display frame rate hint matches the video's native frame rate.
+ *  - display frame rate hint matches the rate the video is shown at.
  */
 class CustomVideoWallpaper : WallpaperService() {
     override fun onCreateEngine(): Engine = VideoEngine()
@@ -263,6 +328,7 @@ class CustomVideoWallpaper : WallpaperService() {
     inner class VideoEngine : Engine() {
         private var player: MediaPlayer? = null
         private var position = 0
+        private var playing = ""
         private var saverReceiverRegistered = false
 
         private val powerSaverReceiver = object : BroadcastReceiver() {
@@ -301,7 +367,7 @@ class CustomVideoWallpaper : WallpaperService() {
 
         private fun start(holder: SurfaceHolder) {
             if (player != null) return
-            val file = WallpaperHelper.videoFile(this@CustomVideoWallpaper)
+            val file = WallpaperHelper.playedFile(this@CustomVideoWallpaper)
             val surface = holder.surface
             if (surface == null || !surface.isValid) return
             if (!file.exists() || file.length() == 0L) {
@@ -317,7 +383,12 @@ class CustomVideoWallpaper : WallpaperService() {
                 registerReceiver(powerSaverReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
                 saverReceiverRegistered = true
             }
-            val fps = Prefs(this@CustomVideoWallpaper).sp.getFloat("wp_fps", 24f).coerceIn(15f, 60f)
+            // Another video, or the same one made to play differently, starts from its beginning.
+            val version = "${file.name} ${file.lastModified()} ${file.length()}"
+            if (version != playing) position = 0
+            playing = version
+            val speed = WallpaperHelper.speed(this@CustomVideoWallpaper)
+            val fps = Prefs(this@CustomVideoWallpaper).sp.getFloat("wp_fps", 24f).coerceIn(15f, 60f) * speed
             runCatching { surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
             val saver = isPowerSave()
             runCatching {
@@ -330,6 +401,7 @@ class CustomVideoWallpaper : WallpaperService() {
                 mp.setOnPreparedListener {
                     if (saver) it.setOnSeekCompleteListener { p -> p.pause() }
                     it.seekTo(position.toLong(), MediaPlayer.SEEK_CLOSEST)
+                    if (speed != 1f) runCatching { it.playbackParams = PlaybackParams().setSpeed(speed) }
                     it.start()
                 }
                 mp.setOnErrorListener { _, what, extra ->

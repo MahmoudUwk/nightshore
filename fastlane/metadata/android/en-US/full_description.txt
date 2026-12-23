@@ -16,7 +16,7 @@ Widgets:
 - Agenda: Next-up countdown and events from Android's local calendar store (enable "Sync calendars" in Outlook if you use Outlook).
 - Dashboard: Weather and upcoming events side by side.
 - Live wallpapers: Browse free looping wallpapers and download the ones you like (fetched only when you open the gallery).
-- Custom Wallpaper: Set any image or video via Android's Photo Picker (zero storage permissions). Audio tracks are always stripped from videos; playback runs in an isolated process, stops when hidden, and pauses in Battery Saver.
+- Custom Wallpaper: Set any image or video via Android's Photo Picker (zero storage permissions). Videos can play back and forth so the loop never jumps, at the speed you choose. Audio tracks are always stripped; playback runs in an isolated process, stops when hidden, and pauses in Battery Saver.
 
 Network services queried:
 - Open-Meteo (api.open-meteo.com & geocoding-api.open-meteo.com) for forecasts and city search.
