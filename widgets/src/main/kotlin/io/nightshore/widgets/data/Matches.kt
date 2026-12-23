@@ -1,0 +1,657 @@
+package io.nightshore.widgets.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.JsonReader
+import android.util.JsonToken
+import android.util.Log
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+enum class MatchState { PRE, LIVE, POST, OFF }
+
+enum class CompKind { LEAGUE, CUP, SUPER_CUP, CONTINENTAL, NATIONS, FRIENDLY }
+
+/**
+ * A competition worth showing. [slug] is ESPN's name for it, or "" for the few that only FIFA's feed carries, and
+ * [lateFrom] the round from which every match counts as a big one (see [Match.round]); [NEVER] leaves that to who is playing.
+ */
+class Comp(val id: String, val slug: String, val name: String, val kind: CompKind, val lateFrom: Int = NEVER) {
+    companion object { const val NEVER = 9 }
+}
+
+class Side(val id: String, val name: String, val short: String, val logo: String)
+
+class Goal(val home: Boolean, val text: String)
+
+class Match(
+    val id: String, val comp: Comp, val stage: String, val at: Long, val timeKnown: Boolean,
+    val home: Side, val away: Side, val homeScore: Int, val awayScore: Int, val state: MatchState,
+    /** "67'", "HT", "FT", "AET", "Pens", "Postponed"; empty before kick-off. */
+    val clock: String,
+    /** Shoot-out score, "4-3", or empty. */
+    val pens: String, val venue: String, val goals: List<Goal>,
+) {
+    /** 1 = round of 16, 2 = quarter-final, 3 = semi-final, 4 = final, 0 = anything earlier. */
+    val round: Int = stage.lowercase().let { s ->
+        when {
+            "quarter" in s -> 2
+            "semi" in s -> 3
+            "round of 16" in s -> 1
+            Regex("\\bfinal\\b").containsMatchIn(s) -> 4
+            else -> 0
+        }
+    }
+
+    val followed: Boolean get() = home.id in Football.FOLLOWED || away.id in Football.FOLLOWED
+
+    /** A match for the small widget: a followed team, a big name against another, a derby, or a late round. */
+    val best: Boolean
+        get() = followed || (comp.kind != CompKind.FRIENDLY && Football.bigTie(home.id, away.id)) || round >= comp.lateFrom
+
+    /** Started and, as far as anyone has said, not over. */
+    fun running(now: Long): Boolean =
+        state == MatchState.LIVE || (state == MatchState.PRE && timeKnown && now >= at && now - at < MAX_LENGTH)
+
+    /** Should have a new score or a result by now, however long ago it was last looked at. */
+    fun unsettled(now: Long): Boolean = timeKnown && now >= at - 10 * 60_000L && (state == MatchState.PRE || state == MatchState.LIVE)
+
+    fun over(now: Long): Boolean = state == MatchState.POST || state == MatchState.OFF || now - at >= MAX_LENGTH
+
+    companion object {
+        /** Ninety minutes, extra time, penalties and a delay. */
+        const val MAX_LENGTH = 200 * 60_000L
+    }
+}
+
+/** What counts as important. Team ids are ESPN's; clubs and national teams share one id space. */
+object Football {
+    const val ZAMALEK = "8392"
+    const val AHLY = "10207"
+    /** Mohamed Salah's club since August 2026. */
+    const val TRABZONSPOR = "997"
+    const val EGYPT = "2620"
+    val FOLLOWED = setOf(ZAMALEK, AHLY, TRABZONSPOR, EGYPT)
+
+    private val BIG_CLUBS = setOf(
+        "359", "363", "364", "382", "360", "367",       // Arsenal, Chelsea, Liverpool, Man City, Man United, Tottenham
+        "86", "83", "1068",                             // Real Madrid, Barcelona, Atlético
+        "110", "103", "111", "114", "104",              // Inter, Milan, Juventus, Napoli, Roma
+        "132", "124", "131",                            // Bayern, Dortmund, Leverkusen
+        "160", "176",                                   // PSG, Marseille
+        "8377", "7084", "8618",                         // Espérance, Sundowns, Raja
+    )
+    private val BIG_NATIONS = setOf(
+        "202", "205", "478", "448", "164", "481", "482", // Argentina, Brazil, France, England, Spain, Germany, Portugal
+        "449", "162", "459", "477", "212",              // Netherlands, Italy, Belgium, Croatia, Uruguay
+        "2869", "654", "624", "657", "4789", "656",     // Morocco, Senegal, Algeria, Nigeria, Ivory Coast, Cameroon
+    )
+    private val DERBIES = setOf(
+        setOf("364", "368"), setOf("361", "366"),       // Liverpool-Everton, Newcastle-Sunderland
+        setOf("83", "88"), setOf("243", "244"),         // Barcelona-Espanyol, Sevilla-Betis
+        setOf("104", "112"), setOf("111", "239"),       // Roma-Lazio, Juventus-Torino
+        setOf("124", "133"),                            // Dortmund-Schalke
+        setOf("432", "436"), setOf("432", "1895"), setOf("436", "1895"), // Galatasaray, Fenerbahçe, Beşiktaş
+    )
+
+    fun bigTie(a: String, b: String): Boolean =
+        (a in BIG_CLUBS && b in BIG_CLUBS) || (a in BIG_NATIONS && b in BIG_NATIONS) || setOf(a, b) in DERBIES
+
+    fun big(id: String) = id in FOLLOWED || id in BIG_CLUBS || id in BIG_NATIONS
+
+    private const val EGYPT_LEAGUE = "2000000054"
+    private const val EGYPT_SUPER_CUP = "eouu80nhnzhj89311896c5j9x"
+    private const val TURKISH_LEAGUE = "3946"
+
+    /** Every competition shown, in the order the full list groups them. */
+    val COMPS: List<Comp> = listOf(
+        Comp("606", "fifa.world", "World Cup", CompKind.NATIONS, 1),
+        Comp("3908", "caf.nations", "Africa Cup of Nations", CompKind.NATIONS, 1),
+        Comp("781", "uefa.euro", "Euro", CompKind.NATIONS, 1),
+        Comp("780", "conmebol.america", "Copa Am\u00E9rica", CompKind.NATIONS, 2),
+        Comp("775", "uefa.champions", "Champions League", CompKind.CONTINENTAL, 2),
+        Comp("2391", "caf.champions", "CAF Champions League", CompKind.CONTINENTAL, 2),
+        Comp("18000", "caf.confed", "CAF Confederation Cup", CompKind.CONTINENTAL, 3),
+        Comp("22dnvpi8qeluhs1f7y9l07a2x", "", "CAF Super Cup", CompKind.SUPER_CUP, 0),
+        Comp(EGYPT_LEAGUE, "", "Egyptian League", CompKind.LEAGUE),
+        Comp(EGYPT_SUPER_CUP, "", "Egyptian Super Cup", CompKind.SUPER_CUP),
+        Comp("5501", "fifa.cwc", "Club World Cup", CompKind.CONTINENTAL, 2),
+        Comp("22902", "fifa.intercontinental_cup", "Intercontinental Cup", CompKind.CONTINENTAL, 4),
+        Comp("5462", "uefa.super_cup", "UEFA Super Cup", CompKind.SUPER_CUP, 0),
+        Comp("2395", "uefa.nations", "Nations League", CompKind.NATIONS, 3),
+        Comp("700", "eng.1", "Premier League", CompKind.LEAGUE),
+        Comp("740", "esp.1", "LaLiga", CompKind.LEAGUE),
+        Comp("730", "ita.1", "Serie A", CompKind.LEAGUE),
+        Comp("720", "ger.1", "Bundesliga", CompKind.LEAGUE),
+        Comp("710", "fra.1", "Ligue 1", CompKind.LEAGUE),
+        Comp(TURKISH_LEAGUE, "tur.1", "S\u00FCper Lig", CompKind.LEAGUE),
+        Comp("776", "uefa.europa", "Europa League", CompKind.CONTINENTAL, 3),
+        Comp("20296", "uefa.europa.conf", "Conference League", CompKind.CONTINENTAL, 4),
+        Comp("7af85xa75vozt2l4hzi6ryts7", "", "Turkish Cup", CompKind.CUP, 4),
+        Comp("76zmom26b12lbgotigwc9yijg", "", "Turkish Super Cup", CompKind.SUPER_CUP),
+        Comp("3918", "eng.fa", "FA Cup", CompKind.CUP, 4),
+        Comp("3920", "eng.league_cup", "Carabao Cup", CompKind.CUP, 4),
+        Comp("3951", "esp.copa_del_rey", "Copa del Rey", CompKind.CUP, 4),
+        Comp("3956", "ita.coppa_italia", "Coppa Italia", CompKind.CUP, 4),
+        Comp("3954", "ger.dfb_pokal", "DFB-Pokal", CompKind.CUP, 4),
+        Comp("3952", "fra.coupe_de_france", "Coupe de France", CompKind.CUP, 4),
+        Comp("5329", "eng.charity", "Community Shield", CompKind.SUPER_CUP),
+        Comp("8102", "esp.super_cup", "Supercopa", CompKind.SUPER_CUP),
+        Comp("8103", "ita.super_cup", "Supercoppa", CompKind.SUPER_CUP),
+        Comp("8101", "ger.super_cup", "German Supercup", CompKind.SUPER_CUP),
+        Comp("8357", "fra.super_cup", "Troph\u00E9e des Champions", CompKind.SUPER_CUP),
+        Comp("790", "fifa.worldq.caf", "World Cup qualifying", CompKind.NATIONS),
+        Comp("786", "fifa.worldq.uefa", "World Cup qualifying", CompKind.NATIONS),
+        Comp("8315", "caf.nations_qual", "AFCON qualifying", CompKind.NATIONS),
+        Comp("3947", "uefa.euroq", "Euro qualifying", CompKind.NATIONS),
+        Comp("3922", "fifa.friendly", "International friendly", CompKind.FRIENDLY),
+        Comp("19834", "club.friendly", "Club friendly", CompKind.FRIENDLY),
+    )
+    private val BY_ID = COMPS.associateBy { it.id }
+    private val ORDER = COMPS.withIndex().associate { (i, c) -> c.id to i }
+
+    fun comp(id: String): Comp? = BY_ID[id]
+    fun order(c: Comp): Int = ORDER[c.id] ?: ORDER.size
+
+    /**
+     * Egyptian football is followed for Zamalek and Al Ahly alone, Turkish for Trabzonspor and the derbies. National cups list dozens of minor ties and
+     * friendlies hundreds; only the ones with a known name are kept.
+     */
+    fun keep(m: Match): Boolean = when {
+        m.comp.id == EGYPT_LEAGUE || m.comp.id == EGYPT_SUPER_CUP -> m.followed
+        m.comp.id == TURKISH_LEAGUE || m.comp.kind == CompKind.FRIENDLY -> m.followed || bigTie(m.home.id, m.away.id)
+        m.comp.kind == CompKind.CUP -> big(m.home.id) || big(m.away.id) || bigTie(m.home.id, m.away.id) || m.round >= 3
+        else -> true
+    }
+}
+
+/**
+ * Fixtures and scores from two open feeds, fetched only while a Matches widget is placed or its sheet is open:
+ * ESPN's public scoreboard, one request per day for every competition at once, and FIFA's match centre for the few
+ * that ESPN does not carry (the Egyptian league and the Turkish cups). No key, no account, nothing about the user is sent.
+ */
+object MatchRepo {
+    private const val ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer"
+    private const val FIFA = "https://api.fifa.com/api/v3"
+    private const val HOUR = 3_600_000L
+    const val DAYS_AHEAD = 7L
+
+    /** ESPN files matches under the US Eastern calendar day. */
+    private val ESPN_ZONE: ZoneId = ZoneId.of("America/New_York")
+    private val DAY: DateTimeFormatter = DateTimeFormatter.BASIC_ISO_DATE
+    private val lock = Mutex()
+    @Volatile private var cached: List<Match>? = null
+
+    private fun dir(ctx: Context) = File(ctx.filesDir, "matches").apply { mkdirs() }
+    private fun dayFile(ctx: Context, d: LocalDate) = File(dir(ctx), "${d.format(DAY)}.json")
+    private fun fifaFile(ctx: Context) = File(dir(ctx), "fifa.json")
+
+    fun fetchedAt(ctx: Context): Long = Prefs(ctx).sp.getLong("matches_at", 0L)
+
+    /** Everything stored, in kick-off order. */
+    fun load(ctx: Context): List<Match> {
+        cached?.let { return it }
+        val files = dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty()
+        return files.flatMap { read(it) }.filter { Football.keep(it) }.distinctBy { it.id }
+            .distinctBy { Triple(it.home.short, it.away.short, it.at / (24 * HOUR)) }.sortedWith(compareBy({ it.at }, { Football.order(it.comp) }, { it.id }))
+            .also { cached = it }
+    }
+
+    /**
+     * Brings the window (yesterday to a week ahead) up to date. Days are refetched only when they can have changed:
+     * today every couple of minutes while something is on and otherwise every 3 hours, later days twice a day.
+     * Throws when nothing at all could be fetched.
+     */
+    suspend fun refresh(ctx: Context, force: Boolean) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val now = System.currentTimeMillis()
+            val today = Instant.ofEpochMilli(now).atZone(ESPN_ZONE).toLocalDate()
+            dir(ctx).listFiles().orEmpty().forEach { f ->
+                val d = runCatching { LocalDate.parse(f.nameWithoutExtension, DAY) }.getOrNull()
+                if (d != null && d < today.minusDays(1)) f.delete()
+            }
+            val due = (-1L..DAYS_AHEAD).map { today.plusDays(it) }.filter { stale(dayFile(ctx, it), it.compareTo(today), now, force) }
+            val gate = Semaphore(3)
+            val results = coroutineScope {
+                due.map { d ->
+                    async { gate.withPermit { runCatching { write(dayFile(ctx, d), espn("$ESPN/all/scoreboard?dates=${d.format(DAY)}&limit=500")) } } }
+                }.awaitAll()
+            }
+            val fifa = refreshFifa(ctx, now, force)
+            val failed = results.mapNotNull { it.exceptionOrNull() }
+            failed.firstOrNull()?.let { Log.w(TAG, "ESPN: ${failed.size} of ${due.size} days failed: $it") }
+            cached = null
+            if (due.isNotEmpty() && failed.size == due.size && !fifa) throw failed.first()
+            if (due.isNotEmpty() || fifa) {
+                Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
+                Log.i(TAG, "Matches ok: ${due.size} days, fifa=$fifa, ${load(ctx).size} stored, ${load(ctx).count { it.best }} best")
+            }
+        }
+    }
+
+    private fun stale(f: File, day: Int, now: Long, force: Boolean): Boolean {
+        if (!f.exists()) return true
+        val age = now - f.lastModified()
+        if (age < 0) return true
+        return when {
+            day < 0 -> age > 10 * 60_000L && read(f).any { it.unsettled(now) }
+            day == 0 && read(f).any { it.unsettled(now) } -> age > if (force) 15_000L else 2 * 60_000L
+            day == 0 -> age > if (force) 60_000L else 3 * HOUR
+            else -> age > if (force) HOUR else 12 * HOUR
+        }
+    }
+
+    /** The minute-by-minute path: only the competitions that [running] matches belong to, a few KB each. */
+    suspend fun refreshLive(ctx: Context, running: List<Match>) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val now = System.currentTimeMillis()
+            var any = false
+            for ((day, matches) in running.filter { it.comp.slug.isNotEmpty() }.groupBy { Instant.ofEpochMilli(it.at).atZone(ESPN_ZONE).toLocalDate() }) {
+                for (slug in matches.map { it.comp.slug }.distinct()) {
+                    runCatching {
+                        val fresh = espn("$ESPN/$slug/scoreboard?dates=${day.format(DAY)}&limit=200").associateBy { it.id }
+                        val f = dayFile(ctx, day)
+                        val age = f.lastModified()
+                        write(f, read(f).map { fresh[it.id] ?: it })
+                        f.setLastModified(age) // the other competitions in this file are as old as they were
+                        any = true
+                    }.onFailure { Log.w(TAG, "live scores failed for $slug: $it") }
+                }
+            }
+            running.map { it.comp }.filter { it.slug.isEmpty() }.distinct().takeIf { it.isNotEmpty() }?.let { comps ->
+                val f = fifaFile(ctx)
+                val age = f.lastModified()
+                if (fetchFifa(ctx, comps, now - 12 * HOUR, now + 12 * HOUR, now)) { any = true; f.setLastModified(age) }
+            }
+            cached = null
+            if (any) Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
+        }
+    }
+
+    // --- ESPN -----------------------------------------------------------------------------------------------------
+
+    private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 12_000
+        readTimeout = 20_000
+        setRequestProperty("User-Agent", "nightshore-widgets")
+    }
+
+    private fun <T> get(url: String, body: (java.io.InputStream) -> T): T {
+        val c = open(url)
+        try {
+            if (c.responseCode != 200) error("HTTP ${c.responseCode} from ${c.url.host}")
+            return c.inputStream.use(body)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** A busy Saturday is ~850 KB of JSON for ~40 matches of interest, so it is streamed and skipped, never held. */
+    private fun espn(url: String): List<Match> = get(url) { stream ->
+        val out = ArrayList<Match>()
+        JsonReader(stream.bufferedReader()).use { r ->
+            r.beginObject()
+            while (r.hasNext()) {
+                if (r.nextName() != "events") { r.skipValue(); continue }
+                r.beginArray()
+                while (r.hasNext()) event(r)?.takeIf { Football.keep(it) }?.let { out += it }
+                r.endArray()
+            }
+            r.endObject()
+        }
+        out
+    }
+
+    private fun event(r: JsonReader): Match? {
+        var comp: Comp? = null
+        var skip = false
+        var body: JSONObject? = null
+        r.beginObject()
+        while (r.hasNext()) {
+            when (r.nextName()) {
+                // "s:600~l:700~e:401878737": l is the competition.
+                "uid" -> {
+                    comp = Regex("~l:(\\d+)").find(r.nextString())?.let { Football.comp(it.groupValues[1]) }
+                    skip = comp == null
+                }
+                "competitions" -> if (skip) r.skipValue() else body = (tree(r) as? JSONArray)?.optJSONObject(0)
+                else -> r.skipValue()
+            }
+        }
+        r.endObject()
+        return comp?.let { c -> body?.let { runCatching { match(c, it) }.getOrNull() } }
+    }
+
+    private val NOISE = setOf(
+        "links", "statistics", "leaders", "odds", "headlines", "highlights", "geoBroadcasts", "broadcasts",
+        "records", "tickets", "format", "situation", "playByPlayAthletes", "form",
+    )
+
+    private fun tree(r: JsonReader): Any? = when (r.peek()) {
+        JsonToken.BEGIN_OBJECT -> JSONObject().also { o ->
+            r.beginObject()
+            while (r.hasNext()) { val k = r.nextName(); if (k in NOISE) r.skipValue() else o.put(k, tree(r)) }
+            r.endObject()
+        }
+        JsonToken.BEGIN_ARRAY -> JSONArray().also { a ->
+            r.beginArray()
+            while (r.hasNext()) a.put(tree(r))
+            r.endArray()
+        }
+        JsonToken.BOOLEAN -> r.nextBoolean()
+        JsonToken.NULL -> { r.nextNull(); null }
+        else -> r.nextString()
+    }
+
+    private fun match(comp: Comp, c: JSONObject): Match {
+        val sides = c.getJSONArray("competitors").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+        val h = sides.first { it.optString("homeAway") == "home" }
+        val a = sides.first { it.optString("homeAway") == "away" }
+        val status = c.getJSONObject("status")
+        val type = status.getJSONObject("type")
+        val name = type.optString("name")
+        val state = when {
+            listOf("POSTPONED", "CANCELED", "ABANDONED", "SUSPENDED", "FORFEIT").any { it in name } -> MatchState.OFF
+            type.optString("state") == "in" -> MatchState.LIVE
+            type.optString("state") == "post" -> MatchState.POST
+            else -> MatchState.PRE
+        }
+        val clock = when (state) {
+            MatchState.PRE -> ""
+            MatchState.OFF -> type.optString("description")
+            MatchState.POST -> if ("PEN" in name) "Pens" else type.optString("shortDetail", "FT")
+            MatchState.LIVE -> if ("HALFTIME" in name) "HT" else status.optString("displayClock").ifEmpty { type.optString("shortDetail") }
+        }
+        val hp = h.optString("shootoutScore")
+        val ap = a.optString("shootoutScore")
+        val goals = ArrayList<Goal>()
+        c.optJSONArray("details")?.let { d ->
+            for (i in 0 until d.length()) {
+                val g = d.getJSONObject(i)
+                if (!g.optBoolean("scoringPlay") || g.optBoolean("shootout")) continue
+                val who = g.optJSONArray("athletesInvolved")?.optJSONObject(0)?.optString("shortName").orEmpty()
+                val extra = if (g.optBoolean("ownGoal")) " (og)" else if (g.optBoolean("penaltyKick")) " (pen)" else ""
+                val minute = g.optJSONObject("clock")?.optString("displayValue").orEmpty()
+                goals += Goal(g.optJSONObject("team")?.optString("id") == h.optString("id"), "$who $minute$extra".trim())
+            }
+        }
+        // "FIFA World Cup, Quarterfinals", "CAF Champions League, 2026-27 CAF Champions League - Group B", or just the name.
+        val note = c.optString("altGameNote")
+        val head = note.substringBefore(", ")
+        val stage = note.substringAfter(", ", "").substringAfterLast(" - ").takeIf { it != head }.orEmpty()
+        return Match(
+            id = c.getString("id"), comp = comp, stage = stage, at = instant(c.getString("date")), timeKnown = c.optBoolean("timeValid", true),
+            home = side(h), away = side(a), homeScore = h.optString("score").toIntOrNull() ?: 0, awayScore = a.optString("score").toIntOrNull() ?: 0,
+            state = state, clock = clock, pens = if (hp.isNotEmpty() && ap.isNotEmpty()) "$hp-$ap" else "",
+            venue = c.optJSONObject("venue")?.optString("fullName").orEmpty(), goals = goals,
+        )
+    }
+
+    private fun side(c: JSONObject): Side {
+        val t = c.getJSONObject("team")
+        val name = t.optString("displayName")
+        return Side(t.optString("id").ifEmpty { c.optString("id") }, name, SHORT[name] ?: t.optString("shortDisplayName").ifEmpty { name }, t.optString("logo"))
+    }
+
+    /** ESPN writes "2026-12-26T12:30Z", without seconds. */
+    private fun instant(s: String): Long = OffsetDateTime.parse(s).toInstant().toEpochMilli()
+
+    // --- FIFA -----------------------------------------------------------------------------------------------------
+
+    /** The same club must have one id in both feeds, or it would not be recognised as followed. */
+    private val FIFA_IDS = mapOf(
+        "343" to Football.ZAMALEK, "1897032" to Football.AHLY, "1882934" to Football.TRABZONSPOR,
+        "31018" to "432", "33163" to "436", "44163" to "1895",
+    )
+
+    /** Plainer names than the feeds', and FIFA's outdated ones for two Egyptian clubs. */
+    private val SHORT = mapOf(
+        "Internazionale" to "Inter", "Tala'ea El Gaish" to "El Gaish", "Ceramica Cleopatra FC" to "Ceramica", "FC Masr" to "ZED",
+        "Future SC" to "Modern Sport", "Al Ahly FC" to "Al Ahly", "Arab Contractors" to "Al Mokawloon",
+        "Abu Qair Semad" to "Abou Qir", "Ghazl Al-Mehalla" to "El Mahalla", "Asyut Petrol" to "Asyut", "El Gouna FC" to "El Gouna",
+    )
+
+    private fun refreshFifa(ctx: Context, now: Long, force: Boolean): Boolean {
+        val f = fifaFile(ctx)
+        val age = now - f.lastModified()
+        val on = read(f).any { it.unsettled(now) }
+        val limit = when {
+            !f.exists() || age < 0 -> 0L
+            on -> if (force) 15_000L else 2 * 60_000L
+            else -> if (force) 60_000L else 6 * HOUR
+        }
+        if (age in 0 until limit) return false
+        return fetchFifa(ctx, Football.COMPS.filter { it.slug.isEmpty() }, now - 36 * HOUR, now + (DAYS_AHEAD + 1) * 24 * HOUR, now)
+    }
+
+    /** Refetches [comps] between two moments and merges them into the stored matches. A failed one keeps its old copy. */
+    private fun fetchFifa(ctx: Context, comps: List<Comp>, begin: Long, end: Long, now: Long): Boolean {
+        val f = fifaFile(ctx)
+        // Whole UTC days: the feed answers a bare "null" to anything finer than an hour.
+        val from = begin - begin.mod(24 * HOUR)
+        val to = end - end.mod(24 * HOUR) + 24 * HOUR
+        val fresh = HashMap<String, List<Match>>()
+        for (c in comps) runCatching {
+            get("$FIFA/calendar/matches?idCompetition=${c.id}&from=${Instant.ofEpochSecond(from / 1000)}&to=${Instant.ofEpochSecond(to / 1000)}&language=en&count=200") { s ->
+                val a = JSONObject(s.bufferedReader().readText()).getJSONArray("Results")
+                fresh[c.id] = (0 until a.length()).mapNotNull { fifa(c, a.getJSONObject(it)) }.filter { Football.keep(it) }
+            }
+        }.onFailure { Log.w(TAG, "FIFA fetch failed for ${c.name}: $it") }
+        if (fresh.isEmpty()) return false
+        // Inside the refetched span the new answer is the whole truth, so a rearranged match leaves its old slot.
+        val old = read(f).filter { it.at > now - 48 * HOUR && !(it.comp.id in fresh && it.at in from until to) }
+        write(f, (old + fresh.values.flatten()).distinctBy { it.id })
+        return true
+    }
+
+    private fun fifa(comp: Comp, m: JSONObject): Match? = runCatching {
+        fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
+        fun JSONObject.label(k: String) = optJSONArray(k)?.optJSONObject(0)?.str("Description").orEmpty()
+        fun side(k: String): Side? = m.optJSONObject(k)?.let { t ->
+            val id = t.str("IdTeam")
+            val name = t.label("TeamName").ifEmpty { return null }
+            Side(FIFA_IDS[id] ?: "f$id", name, SHORT[name] ?: name, t.str("PictureUrl").replace("{format}-{size}", "sq-4"))
+        }
+        val home = side("Home") ?: return null // an undecided cup tie
+        val away = side("Away") ?: return null
+        val minute = m.str("MatchTime")
+        val state = when (m.optInt("MatchStatus", 1)) {
+            0 -> MatchState.POST
+            3 -> MatchState.LIVE
+            4, 7, 8 -> MatchState.OFF
+            else -> MatchState.PRE
+        }
+        val hp = m.str("HomeTeamPenaltyScore").toIntOrNull() ?: 0
+        val ap = m.str("AwayTeamPenaltyScore").toIntOrNull() ?: 0
+        val date = m.getString("Date")
+        val day = m.str("MatchDay").toIntOrNull()
+        Match(
+            id = "f" + m.getString("IdMatch"), comp = comp,
+            stage = if (comp.kind == CompKind.LEAGUE) day?.let { "Round $it" }.orEmpty() else m.label("StageName"),
+            at = Instant.parse(date).toEpochMilli(), timeKnown = !date.endsWith("T00:00:00Z"), home = home, away = away,
+            homeScore = m.optInt("HomeTeamScore", 0), awayScore = m.optInt("AwayTeamScore", 0), state = state,
+            clock = when (state) {
+                MatchState.PRE -> ""
+                MatchState.OFF -> "Postponed"
+                MatchState.POST -> if (hp + ap > 0) "Pens" else "FT"
+                MatchState.LIVE -> if (m.optInt("Period") == 4) "HT" else minute.ifEmpty { "Live" }
+            },
+            pens = if (hp + ap > 0) "$hp-$ap" else "", venue = m.optJSONObject("Stadium")?.label("Name").orEmpty(), goals = emptyList(),
+        )
+    }.onFailure { Log.w(TAG, "skipped a FIFA match: $it") }.getOrNull()
+
+    // --- Storage --------------------------------------------------------------------------------------------------
+
+    private fun write(f: File, list: List<Match>) {
+        val arr = JSONArray()
+        fun Side.json() = JSONArray().put(id).put(name).put(short).put(logo)
+        for (m in list) arr.put(
+            JSONObject().put("i", m.id).put("c", m.comp.id).put("g", m.stage).put("t", m.at).put("k", m.timeKnown)
+                .put("h", m.home.json()).put("a", m.away.json()).put("hs", m.homeScore).put("as", m.awayScore)
+                .put("s", m.state.name).put("m", m.clock).put("p", m.pens).put("v", m.venue)
+                .put("e", JSONArray().also { g -> m.goals.forEach { g.put(JSONArray().put(it.home).put(it.text)) } }),
+        )
+        val tmp = File(f.path + ".tmp")
+        tmp.writeText(arr.toString())
+        if (!tmp.renameTo(f)) error("could not store ${f.name}")
+    }
+
+    private fun read(f: File): List<Match> = runCatching {
+        if (!f.exists()) return emptyList()
+        val arr = JSONArray(f.readText())
+        fun JSONArray.side() = Side(getString(0), getString(1), getString(2), getString(3))
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.getJSONObject(i)
+            val comp = Football.comp(o.getString("c")) ?: return@mapNotNull null
+            val e = o.getJSONArray("e")
+            Match(
+                o.getString("i"), comp, o.getString("g"), o.getLong("t"), o.getBoolean("k"), o.getJSONArray("h").side(), o.getJSONArray("a").side(),
+                o.getInt("hs"), o.getInt("as"), MatchState.valueOf(o.getString("s")), o.getString("m"), o.getString("p"), o.getString("v"),
+                (0 until e.length()).map { k -> e.getJSONArray(k).let { Goal(it.getBoolean(0), it.getString(1)) } },
+            )
+        }
+    }.onFailure { Log.w(TAG, "unreadable ${f.name}: $it") }.getOrDefault(emptyList())
+}
+
+/** Which matches a widget with room for [capacity] rows shows, and in what order. */
+object MatchPick {
+    /** Rows from here up are "expanded": the rest of today, then of the coming days, join the big games. */
+    const val COMPACT = 3
+
+    fun pick(all: List<Match>, now: Long, zone: ZoneId, capacity: Int): List<Match> {
+        fun day(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        val today = day(now)
+        // A match that started late last night still belongs to "now" while it runs and for a few hours after.
+        val current = all.filter { m -> m.running(now) || (m.state != MatchState.OFF && (day(m.at) == today || (m.at < now && now - m.at < 6 * 3_600_000L))) }
+        val coming = all.filter { day(it.at) > today && it.state == MatchState.PRE }
+        fun urgency(m: Match) = if (m.running(now)) 0 else if (!m.over(now)) 1 else 2
+        fun bigNames(m: Match) = -listOf(m.home, m.away).count { Football.big(it.id) }
+
+        val chosen = ArrayList<Match>()
+        val seen = HashSet<String>()
+        // A team gets one row, its nearest match: two rows with the same badge read as the same match listed twice.
+        fun add(matches: List<Match>, limit: Int = capacity) {
+            var n = 0
+            for (m in matches) {
+                if (chosen.size >= capacity || n >= limit) return
+                if (m.home.id in seen || m.away.id in seen) continue
+                seen += m.home.id; seen += m.away.id
+                chosen += m
+                n++
+            }
+        }
+        val next = coming.filter { it.best }
+        add(current.filter { it.best }.sortedWith(compareBy<Match>({ urgency(it) }, { !it.followed }, { Football.order(it.comp) }, { it.at })))
+        if (capacity > COMPACT) {
+            add(next, limit = 3)
+            add(current.filter { !it.best }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { Football.order(it.comp) }, { it.at })))
+        }
+        add(next)
+        if (capacity > COMPACT) add(coming.filter { !it.best }.sortedWith(compareBy<Match>({ bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
+        return chosen.sortedWith(compareBy<Match>({ if (day(it.at) > today) 3 else urgency(it) }, { it.at }, { Football.order(it.comp) }))
+    }
+}
+
+/** Team badges, downloaded once at ~96 px and kept on disk. A team without one is drawn as a lettered disc. */
+object Badges {
+    private val memory = LruCache<String, Bitmap>(120)
+    private const val SOCCER = "/i/teamlogos/soccer/500/"
+    private const val FIFA = "https://api.fifa.com/api/v3/picture/"
+
+    /** ESPN has no badge for these two, which also meet in its CAF fixtures; FIFA does. */
+    private val FROM_FIFA = mapOf(Football.ZAMALEK to "343", "20220" to "2000018979") // Zamalek, Pyramids
+
+    private fun file(ctx: Context, id: String) = File(File(ctx.filesDir, "badges").apply { mkdirs() }, "$id.png")
+
+    fun get(ctx: Context, side: Side): Bitmap? {
+        memory.get(side.id)?.let { return it }
+        val f = file(ctx, side.id)
+        if (f.length() == 0L) return null
+        return BitmapFactory.decodeFile(f.path)?.also { memory.put(side.id, it) }
+    }
+
+    /** Where to look, in order; empty when neither feed has a picture. */
+    private fun urls(side: Side): List<String> = when {
+        side.id in FROM_FIFA -> listOf("${FIFA}teams-sq-4/${FROM_FIFA[side.id]}")
+        side.logo.startsWith(FIFA) -> listOf(side.logo)
+        side.logo.startsWith("https://a.espncdn.com/i/teamlogos/") -> {
+            val path = side.logo.removePrefix("https://a.espncdn.com")
+            // The "dark" set recolours crests that would vanish on a dark card, such as Juventus, but not every club has one.
+            listOf(path.replace(SOCCER, "/i/teamlogos/soccer/500-dark/"), path).distinct().map { "https://a.espncdn.com/combiner/i?w=96&h=96&img=$it" }
+        }
+        else -> emptyList()
+    }
+
+    /** Fetches whichever of [sides] are missing. A miss is remembered for a week so it is not asked for again. */
+    suspend fun ensure(ctx: Context, sides: Collection<Side>): Boolean = withContext(Dispatchers.IO) {
+        val wanted = sides.distinctBy { it.id }.filter { s ->
+            val f = file(ctx, s.id)
+            f.length() == 0L && urls(s).isNotEmpty() && (!f.exists() || System.currentTimeMillis() - f.lastModified() > 7 * 86_400_000L)
+        }
+        if (wanted.isEmpty()) return@withContext false
+        val gate = Semaphore(4)
+        coroutineScope { wanted.map { s -> async { gate.withPermit { download(ctx, s) } } }.awaitAll() }.any { it }
+    }
+
+    private fun download(ctx: Context, side: Side): Boolean {
+        val f = file(ctx, side.id)
+        for (url in urls(side)) {
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 10_000
+                c.readTimeout = 10_000
+                c.setRequestProperty("User-Agent", "nightshore-widgets")
+                if (c.responseCode != 200) continue
+                val bytes = c.inputStream.use { it.readBytes() }
+                if (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) == null) continue
+                val tmp = File("${f.path}.${System.nanoTime()}")
+                tmp.writeBytes(bytes)
+                return tmp.renameTo(f)
+            } catch (e: Exception) {
+                Log.w(TAG, "badge fetch failed: $e")
+                return false // offline or a timeout: ask again next time
+            } finally {
+                c.disconnect()
+            }
+        }
+        f.writeBytes(ByteArray(0))
+        return false
+    }
+}
+
+/** Made-up fixtures for the in-app preview before anything is loaded, and for screenshots. No real badges. */
+object MatchDemo {
+    private fun side(n: String) = Side("demo-$n", n, n, "")
+
+    fun matches(now: Long): List<Match> {
+        val h = 3_600_000L
+        fun m(i: Int, comp: String, stage: String, at: Long, a: String, b: String, s: MatchState, x: Int = 0, y: Int = 0, clock: String = "") =
+            Match("demo$i", Football.comp(comp)!!, stage, at, true, side(a), side(b), x, y, s, clock, "", "National Stadium", emptyList())
+        return listOf(
+            m(1, "775", "Final", now - h, "Northside", "Riverton", MatchState.LIVE, 2, 1, "67'"),
+            m(2, "2391", "Semifinals", now + 2 * h, "Harbour", "Old Town", MatchState.PRE),
+            m(3, "606", "Quarterfinals", now + 24 * h, "Eastland", "Westmark", MatchState.PRE),
+            m(4, "775", "Quarterfinals", now + 25 * h, "Lakeside", "Union City", MatchState.PRE),
+            m(5, "606", "Semifinals", now + 48 * h, "Norvania", "Sudland", MatchState.PRE),
+        )
+    }
+}

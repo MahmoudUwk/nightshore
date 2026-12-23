@@ -322,7 +322,7 @@ private fun Reader(items: List<NewsItem>, start: Int, now: Long, onBack: () -> U
 }
 
 @Composable
-private fun RefreshButton(spinning: Boolean, onClick: () -> Unit) {
+internal fun RefreshButton(spinning: Boolean, onClick: () -> Unit) {
     val turn by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(850, easing = LinearEasing)), label = "turn")
     Box(
         Modifier.size(48.dp).clip(CircleShape).background(Ui.accent.copy(alpha = 0.12f))

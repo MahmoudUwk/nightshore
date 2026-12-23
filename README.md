@@ -21,7 +21,7 @@ Lightweight, standalone Android home-screen widgets with dynamic Material You co
 
 - **No telemetry, no AI, no ads, no accounts, no payments.**
 - **Standalone:** no other app required. The **Briefing** widget is just a reader for HuggingNews' Atom feed (fetched only when placed).
-- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), and Android's `Geocoder` (only if auto-location is enabled).
+- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), ESPN & FIFA (Matches only, for fixtures, scores and team badges), and Android's `Geocoder` (only if auto-location is enabled).
 - **Optional permissions:** **Location** (auto-location for Weather) and **Calendar** (Agenda & Dashboard). Custom wallpapers use Android's Photo Picker with zero storage permissions.
 
 ## Widgets
@@ -50,6 +50,12 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
   <img src="screenshots/news.png" alt="Briefing news widget" width="360" />
 </p>
 
+<p align="center">
+  <img src="screenshots/matches.png" alt="Matches football widget" width="420" />
+</p>
+
+*Matches shows Zamalek, Al Ahly, Trabzonspor, Egypt and the biggest games. Make it taller for more, or tap it for every match with scorers. Scores update every minute or two while a match is on and the screen is awake. Demo teams shown.*
+
 | Agenda (demo events) | Dashboard (weather + demo events) |
 | :---: | :---: |
 | <img src="screenshots/agenda.png" alt="Agenda" width="100%" /> | <img src="screenshots/dashboard.png" alt="Dashboard" width="100%" /> |
@@ -76,4 +82,4 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 
 **[GPL-3.0-or-later](LICENSE)** — forks must stay open-source under GPLv3 *(distributors may still charge for binaries if recipients get source and free redistribution rights)*.
 
-Data & fonts: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) · [HuggingNews](https://huggingnews.com/) · Inter & Outfit (SIL OFL 1.1, see `LICENSES/`).
+Data & fonts: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) · [HuggingNews](https://huggingnews.com/) · ESPN and FIFA public match feeds (unofficial, not affiliated) · Inter & Outfit (SIL OFL 1.1, see `LICENSES/`).

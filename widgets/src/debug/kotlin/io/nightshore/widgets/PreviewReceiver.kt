@@ -12,6 +12,11 @@ import io.nightshore.widgets.data.Day
 import io.nightshore.widgets.data.Detail
 import io.nightshore.widgets.data.Event
 import io.nightshore.widgets.data.Hour
+import io.nightshore.widgets.data.Badges
+import io.nightshore.widgets.data.Match
+import io.nightshore.widgets.data.MatchDemo
+import io.nightshore.widgets.data.MatchPick
+import io.nightshore.widgets.data.MatchRepo
 import io.nightshore.widgets.data.NewsRepo
 import io.nightshore.widgets.data.PulseRepo
 import io.nightshore.widgets.data.Style
@@ -22,6 +27,7 @@ import io.nightshore.widgets.data.WeatherRepo
 import io.nightshore.widgets.render.AgendaRender
 import io.nightshore.widgets.render.ClockRender
 import io.nightshore.widgets.render.HeroRender
+import io.nightshore.widgets.render.MatchRender
 import io.nightshore.widgets.render.NewsRender
 import io.nightshore.widgets.render.PulseRender
 import io.nightshore.widgets.render.WeatherRender
@@ -61,6 +67,7 @@ class PreviewReceiver : BroadcastReceiver() {
                 Log.i(TAG, "precip note: " + (wx?.let { WeatherRender.precipNote(it, now, TimeFmt(ctx, TimeFmt.displayZone(ctx, it.zone))) }))
                 val pulse = PulseRepo.sample(ctx, recordHistory = true)
                 Log.i(TAG, "Pulse: bat=${pulse.batteryPct}% (${pulse.batteryStatus}) temp=${pulse.tempC}C pwr=${pulse.powerW}W cpu=${pulse.cpuPct}% (${pulse.cores.size} cores, peak=${pulse.peakGhz}GHz) ram=${pulse.ramPct}%")
+                val matches = matchCheck(ctx, demo, intent.getLongExtra("matchAt", now))
                 val dir = File(ctx.filesDir, "preview").apply { deleteRecursively(); mkdirs() }
                 fun save(name: String, b: Bitmap) = File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 for (s in Style.entries) {
@@ -78,6 +85,9 @@ class PreviewReceiver : BroadcastReceiver() {
                     save("hero_$t", HeroRender.render(ctx, w, h2, s, wx, agenda, false, now).bitmap)
                     save("clock_$t", ClockRender.render(ctx, w, h1, s, wx, now, static = true, previewSecondZone = if (demo) "Asia/Tokyo" else io.nightshore.widgets.data.Prefs(ctx).secondZone).bitmap)
                     save("news2_$t", NewsRender.render(ctx, w, h2, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
+                    for ((n, hh) in listOf("1" to h1, "2" to h2, "3" to h3, "4" to 344f)) {
+                        save("matches${n}_$t", MatchRender.render(ctx, w, hh, s, matches, intent.getLongExtra("matchAt", now), false, intent.getLongExtra("matchAt", now)).bitmap)
+                    }
                     save("news4_$t", NewsRender.render(ctx, w, 320f, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                 }
                 save("agenda_empty", AgendaRender.render(ctx, w, h2, Style.GLASS, AgendaData(true, emptyList(), null), now).bitmap)
@@ -89,6 +99,19 @@ class PreviewReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }
+    }
+
+    /** Fetches the fixtures and logs what each widget size would pick, as if it were [at]. */
+    private fun matchCheck(ctx: Context, demo: Boolean, at: Long): List<Match> = kotlinx.coroutines.runBlocking {
+        if (demo) return@runBlocking MatchDemo.matches(at)
+        runCatching { MatchRepo.refresh(ctx, force = false) }.onFailure { Log.w(TAG, "Match fetch failed: $it", it) }
+        val all = MatchRepo.load(ctx)
+        val fmt = TimeFmt(ctx, TimeFmt.displayZone(ctx))
+        fun line(m: Match) = "${fmt.date(m.at)} ${MatchRender.centre(m, at, fmt)} ${MatchRender.status(m, at, fmt, true)} | ${m.home.short} v ${m.away.short} | ${m.comp.name} ${m.stage}"
+        for ((d, ms) in all.groupBy { fmt.date(it.at) }) Log.i(TAG, "MATCHDAY $d: ${ms.size} kept, best: " + ms.filter { it.best }.joinToString("; ") { "${it.home.short}-${it.away.short}" })
+        for (cap in listOf(1, 3, 5, 7)) MatchPick.pick(all, at, fmt.zone, cap).forEach { Log.i(TAG, "PICK$cap ${line(it)}") }
+        Badges.ensure(ctx, MatchPick.pick(all, at, fmt.zone, 9).flatMap { listOf(it.home, it.away) })
+        all
     }
 
     /**
@@ -107,6 +130,9 @@ class PreviewReceiver : BroadcastReceiver() {
             Triple("glance_agenda", io.nightshore.widgets.widget.AgendaWidget(), h2),
             Triple("glance_hero", io.nightshore.widgets.widget.HeroWidget(), h2),
             Triple("glance_clock", io.nightshore.widgets.widget.ClockWidget(), h1),
+            Triple("glance_matches1", io.nightshore.widgets.widget.MatchesWidget(), h1),
+            Triple("glance_matches2", io.nightshore.widgets.widget.MatchesWidget(), h2),
+            Triple("glance_matches3", io.nightshore.widgets.widget.MatchesWidget(), h3),
             Triple("glance_news", io.nightshore.widgets.widget.NewsWidget(), 320f),
         )
         for ((name, widget, h) in cases) {

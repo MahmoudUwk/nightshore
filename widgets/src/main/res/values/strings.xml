@@ -9,6 +9,8 @@
     <string name="wp_desc">Plays a video you picked (audio stripped, paused when hidden).</string>
     <string name="w_news">AI briefing</string>
     <string name="d_news">Headlines from the HuggingNews Atom feed (no AI runs in this app). Tap a story to read inside the app.</string>
+    <string name="w_matches">Matches</string>
+    <string name="d_matches">Big football games with live scores. Make it taller for more, tap for every match.</string>
     <string name="w_pulse">System Pulse</string>
     <string name="d_pulse">Live battery, power, temperature, RAM and per-core CPU frequency. Tap for the live monitor.</string>
     <string name="d_strip">Current temperature, feels-like and forecast in one row. Expand taller to add live date and time.</string>

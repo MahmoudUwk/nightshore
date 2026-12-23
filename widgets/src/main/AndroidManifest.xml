@@ -50,6 +50,12 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Nightshore.Sheet" />
         <activity
+            android:name=".ui.MatchesActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Nightshore.Sheet" />
+        <activity
             android:name=".ui.PulseActivity"
             android:exported="false"
             android:excludeFromRecents="true"
@@ -114,6 +120,10 @@
         <receiver android:name=".widget.PulseReceiver" android:exported="true" android:label="@string/w_pulse">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/info_pulse" />
+        </receiver>
+        <receiver android:name=".widget.MatchesReceiver" android:exported="true" android:label="@string/w_matches">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/info_matches" />
         </receiver>
         <receiver android:name=".widget.PowerReceiver" android:exported="false">
             <intent-filter>

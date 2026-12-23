@@ -6,6 +6,7 @@
         <!-- Debug only: lets `adb shell am start` open the hourly sheet for screenshots. -->
         <activity android:name=".ui.HourlyActivity" android:exported="true" tools:replace="android:exported" />
         <activity android:name=".ui.NewsActivity" android:exported="true" tools:replace="android:exported" />
+        <activity android:name=".ui.MatchesActivity" android:exported="true" tools:replace="android:exported" />
         <receiver android:name=".PreviewReceiver" android:exported="true" />
     </application>
 </manifest>

@@ -1,0 +1,316 @@
+package io.nightshore.widgets.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import io.nightshore.widgets.data.Badges
+import io.nightshore.widgets.data.Football
+import io.nightshore.widgets.data.Match
+import io.nightshore.widgets.data.MatchRepo
+import io.nightshore.widgets.data.MatchState
+import io.nightshore.widgets.data.Side
+import io.nightshore.widgets.data.TimeFmt
+import io.nightshore.widgets.render.MatchRender
+import io.nightshore.widgets.widget.Refresher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** Every match of a day: the big games first, then the rest by competition. Yesterday to a week ahead. */
+class MatchesActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        io.nightshore.widgets.render.Ink.load(this)
+        setContent { MatchesSheet(onDismiss = { finish() }) }
+    }
+
+    companion object {
+        fun intent(ctx: Context): Intent = Intent(ctx, MatchesActivity::class.java).setData(Uri.parse("nightshore://matches"))
+    }
+}
+
+private class Section(val title: String, val matches: List<Match>, val mixed: Boolean)
+
+private fun sectionsOf(day: List<Match>): List<Section> {
+    val (best, rest) = day.partition { it.best }
+    return listOfNotNull(if (best.isEmpty()) null else Section("Big games", best, mixed = true)) +
+        rest.groupBy { it.comp }.toList().sortedBy { Football.order(it.first) }.map { (c, m) -> Section(c.name, m, mixed = false) }
+}
+
+@Composable
+private fun MatchesSheet(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val owner = LocalLifecycleOwner.current
+    val fmt = remember { TimeFmt(ctx, TimeFmt.displayZone(ctx)) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var all by remember { mutableStateOf(MatchRepo.load(ctx)) }
+    var fetchedAt by remember { mutableLongStateOf(MatchRepo.fetchedAt(ctx)) }
+    var refreshing by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var badgeRev by remember { mutableIntStateOf(0) }
+    var open by remember { mutableStateOf<String?>(null) }
+    val today = fmt.date(now)
+    var day by remember { mutableStateOf(today) }
+
+    suspend fun refresh(force: Boolean) {
+        if (refreshing) return
+        refreshing = true
+        failed = runCatching { MatchRepo.refresh(ctx, force) }.isFailure
+        all = MatchRepo.load(ctx)
+        fetchedAt = MatchRepo.fetchedAt(ctx)
+        now = System.currentTimeMillis()
+        refreshing = false
+        Refresher.redrawMatches(ctx)
+    }
+    // While the sheet is on screen, scores that are moving are asked for once a minute.
+    LaunchedEffect(Unit) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            refresh(force = false)
+            while (true) {
+                delay(60_000L)
+                now = System.currentTimeMillis()
+                val running = all.filter { it.running(now) }
+                if (running.isNotEmpty() && !refreshing) {
+                    MatchRepo.refreshLive(ctx, running)
+                    all = MatchRepo.load(ctx)
+                    fetchedAt = MatchRepo.fetchedAt(ctx)
+                    Refresher.redrawMatches(ctx)
+                }
+            }
+        }
+    }
+
+    val shown = remember(all, day) { all.filter { fmt.date(it.at) == day } }
+    val sections = remember(shown) { sectionsOf(shown) }
+    LaunchedEffect(shown) { if (Badges.ensure(ctx, shown.flatMap { listOf(it.home, it.away) })) badgeRev++ }
+    val list = rememberLazyListState()
+    LaunchedEffect(day) { list.scrollToItem(0) }
+
+    Box(
+        Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                .background(Ui.sheet)
+                .clickable(remember { MutableInteractionSource() }, null) {}
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.size(38.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Ui.accent.copy(alpha = 0.35f)))
+            Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Matches", color = Ui.text, fontSize = 26.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
+                    Text(
+                        when {
+                            refreshing -> "Checking scores\u2026"
+                            failed -> "Couldn\u2019t reach the scores. Showing the last copy."
+                            fetchedAt == 0L -> "Nothing loaded yet"
+                            else -> "Updated ${fmt.time(fetchedAt)}"
+                        },
+                        color = if (failed) Ui.cream else Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter,
+                    )
+                }
+                RefreshButton(refreshing, onClick = { scope.launch { refresh(force = true) } })
+            }
+            LazyRow(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                state = rememberLazyListState(initialFirstVisibleItemIndex = 1),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items((-1L..MatchRepo.DAYS_AHEAD).map { today.plusDays(it) }) { d -> DayChip(d, today, selected = d == day) { day = d; open = null } }
+            }
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                if (sections.isEmpty()) item {
+                    Text(
+                        if (refreshing && all.isEmpty()) "Loading matches\u2026" else "No matches from your competitions on this day.",
+                        color = Ui.text2, fontSize = 14.sp, fontFamily = Ui.inter, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                    )
+                }
+                for (s in sections) {
+                    item(key = "s-${s.title}") {
+                        Text(
+                            s.title, color = if (s.mixed) Ui.cream else Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                            modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp),
+                        )
+                    }
+                    items(s.matches, key = { it.id }) { m ->
+                        MatchCard(m, s.mixed, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev, open = open == m.id) { open = if (open == m.id) null else m.id }
+                    }
+                }
+                item { Spacer(Modifier.height(28.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayChip(d: LocalDate, today: LocalDate, selected: Boolean, onClick: () -> Unit) {
+    val label = when (d) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        today.plusDays(1) -> "Tomorrow"
+        else -> d.format(DateTimeFormatter.ofPattern("EEE d", Locale.getDefault()))
+    }
+    Box(
+        Modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Ui.accent.copy(alpha = 0.20f) else Ui.card)
+            .border(1.dp, if (selected) Ui.accent.copy(alpha = 0.55f) else Ui.border, RoundedCornerShape(50))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (selected) Ui.accent else Ui.text2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter) }
+}
+
+/** The two teams with the time or score between them. Tapping unfolds the scorers and the ground. */
+@Composable
+private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, open: Boolean, onClick: () -> Unit) {
+    val on = m.running(now)
+    val score = m.state == MatchState.LIVE || m.state == MatchState.POST
+    // The day is already chosen above, so only a live minute, a result or a postponement is worth repeating here.
+    val status = if (m.state == MatchState.PRE && !on) "" else MatchRender.status(m, now, fmt, fresh).substringBefore(" \u00B7 ")
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Ui.card)
+            .border(1.dp, if (on) Ui.cream.copy(alpha = 0.35f) else Ui.border, RoundedCornerShape(18.dp))
+            .clickable(role = Role.Button, onClickLabel = if (open) "Hide details" else "Show details", onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Team(m.home, home = true, badgeRev, Modifier.weight(1f))
+            Column(Modifier.width(74.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    MatchRender.centre(m, now, fmt), color = if (on) Ui.cream else Ui.text, fontSize = if (score) 18.sp else 14.sp,
+                    fontWeight = FontWeight.SemiBold, style = Ui.tnum, maxLines = 1,
+                )
+                if (status.isNotEmpty()) Text(status, color = if (on) Ui.cream else Ui.text2, fontSize = 11.sp, fontFamily = Ui.inter, maxLines = 1)
+            }
+            Team(m.away, home = false, badgeRev, Modifier.weight(1f))
+        }
+        val caption = listOf(if (showComp) m.comp.name else "", m.stage).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
+        if (caption.isNotEmpty()) Text(
+            caption, color = Ui.text2, fontSize = 11.sp, fontFamily = Ui.inter, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp),
+        )
+        AnimatedVisibility(open) {
+            Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (m.goals.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    for (home in listOf(true, false)) Column(Modifier.weight(1f)) {
+                        m.goals.filter { it.home == home }.forEach { g ->
+                            Text(
+                                g.text, color = Ui.text, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
+                                textAlign = if (home) TextAlign.End else TextAlign.Start, modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                val facts = listOf(fmt.takeIf { score && m.timeKnown }?.let { "Kick-off ${it.time(m.at)}" }.orEmpty(), m.venue).filter { it.isNotEmpty() }
+                Text(
+                    facts.joinToString(" \u00B7 ").ifEmpty { "No more details yet." }, color = Ui.text2, fontSize = 12.sp,
+                    fontFamily = Ui.inter, textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Team(s: Side, home: Boolean, badgeRev: Int, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val badge = remember(s.id, badgeRev) { Badges.get(ctx, s)?.asImageBitmap() }
+    @Composable
+    fun Crest() {
+        if (badge != null) Image(badge, contentDescription = null, modifier = Modifier.size(26.dp))
+        else Box(Modifier.size(26.dp).clip(CircleShape).background(Ui.accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+            Text(MatchRender.initials(s.short), color = Ui.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
+        }
+    }
+    Row(modifier.semantics(mergeDescendants = true) { contentDescription = s.name }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!home) Crest()
+        // One word stays on one line and shrinks to fit; only a space may break.
+        val oneWord = ' ' !in s.short
+        BasicText(
+            s.short, maxLines = if (oneWord) 1 else 2, softWrap = !oneWord, overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+            style = TextStyle(color = Ui.text, fontWeight = FontWeight.Medium, fontFamily = Ui.inter, textAlign = if (home) TextAlign.End else TextAlign.Start),
+            modifier = Modifier.weight(1f),
+        )
+        if (home) Crest()
+    }
+}

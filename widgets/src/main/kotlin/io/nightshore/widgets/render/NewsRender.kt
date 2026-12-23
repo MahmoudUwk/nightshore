@@ -181,7 +181,7 @@ object NewsRender {
     }
 
     /** An open circle with a solid arrowhead on its leading end. */
-    private fun refreshButton(p: Pane, cx: Float, cy: Float, size: Float) {
+    fun refreshButton(p: Pane, cx: Float, cy: Float, size: Float) {
         val r = size / 2f
         p.c.drawCircle(cx, cy, r, p.fill(Ink.a(Ink.ACCENT, if (p.floating) 0.20f else 0.12f)))
         p.c.drawCircle(cx, cy, r, p.stroke(Ink.a(Ink.ACCENT, 0.32f), 0.8f, shadow = false))

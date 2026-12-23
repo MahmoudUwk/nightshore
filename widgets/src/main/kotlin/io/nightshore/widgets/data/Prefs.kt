@@ -6,7 +6,7 @@ import android.content.SharedPreferences
 enum class Style(val label: String) { TRANSPARENT("Transparent"), GLASS("Frosted glass"), OUTLINE("Outline") }
 
 enum class Kind(val label: String) {
-    WEATHER("Weather"), AGENDA("Agenda"), HERO("Dashboard"), CLOCK("Clock"), NEWS("AI briefing"), PULSE("System Pulse")
+    WEATHER("Weather"), AGENDA("Agenda"), HERO("Dashboard"), CLOCK("Clock"), NEWS("AI briefing"), PULSE("System Pulse"), MATCHES("Matches")
 }
 
 enum class Detail(val label: String) { SPARK("12-hour sparkline"), ARC("Daylight arc") }

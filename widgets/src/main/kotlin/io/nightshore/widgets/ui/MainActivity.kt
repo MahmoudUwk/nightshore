@@ -106,6 +106,7 @@ import io.nightshore.widgets.R
 import io.nightshore.widgets.data.AgendaRepo
 import io.nightshore.widgets.data.Detail
 import io.nightshore.widgets.data.Kind
+import io.nightshore.widgets.data.MatchRepo
 import io.nightshore.widgets.data.NewsRepo
 import io.nightshore.widgets.data.Place
 import io.nightshore.widgets.data.Prefs
@@ -118,6 +119,7 @@ import io.nightshore.widgets.wallpaper.WallpaperHelper
 import io.nightshore.widgets.widget.AgendaReceiver
 import io.nightshore.widgets.widget.ClockReceiver
 import io.nightshore.widgets.widget.HeroReceiver
+import io.nightshore.widgets.widget.MatchesReceiver
 import io.nightshore.widgets.widget.NewsReceiver
 import io.nightshore.widgets.widget.NewsWidget
 import io.nightshore.widgets.widget.PulseReceiver
@@ -192,6 +194,8 @@ private class Entry(
 private val ENTRIES = listOf(
     Entry(Kind.WEATHER, "Weather", "Forecast, sparkline or arc. Expand for clock.", 235f,
         "Add to home screen" to WeatherReceiver::class.java, "Add strip" to WeatherStripReceiver::class.java),
+    Entry(Kind.MATCHES, "Matches", "Big football games with live scores.", 166f,
+        "Add to home screen" to MatchesReceiver::class.java),
     Entry(Kind.PULSE, "Pulse", "Battery, power, temp, RAM & CPU.", 166f,
         "Add to home screen" to PulseReceiver::class.java),
     Entry(Kind.NEWS, "Briefing", "HuggingNews feed reader.", 225f,
@@ -591,6 +595,13 @@ private fun WidgetsTab(
                 }
                 SecondaryPill("Open live monitor") { ctx.startActivity(PulseActivity.intent(ctx)) }
             }
+            Kind.MATCHES -> {
+                Text(
+                    "Always shows Zamalek, Al Ahly, Trabzonspor and Egypt, plus the biggest games. Make the widget taller for more of today.",
+                    color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
+                )
+                SecondaryPill("Open all matches") { ctx.startActivity(MatchesActivity.intent(ctx)) }
+            }
             Kind.AGENDA, Kind.HERO -> Unit
         }
 
@@ -752,6 +763,11 @@ private fun SettingsTab(
         Row(Modifier.fillMaxWidth()) {
             Text("Briefing (HuggingNews)", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
             Text(if (newsAt == 0L) "Never" else fmt.time(newsAt), color = Ui.text, fontSize = 12.sp, style = Ui.tnum)
+        }
+        val matchesAt = remember(rev) { MatchRepo.fetchedAt(ctx) }
+        Row(Modifier.fillMaxWidth()) {
+            Text("Matches (ESPN, FIFA)", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter, modifier = Modifier.weight(1f))
+            Text(if (matchesAt == 0L) "Never" else fmt.time(matchesAt), color = Ui.text, fontSize = 12.sp, style = Ui.tnum)
         }
         SecondaryPill(if (refreshing) "Refreshing\u2026" else "Refresh all") {
             if (!refreshing) {

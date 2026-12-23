@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9 (2026-12-23)
+- New **Matches** widget: football fixtures and live scores. One row shows the next big match, two rows the big games, and taller sizes add more of today and the coming days. Each team appears once, on its nearest match.
+- Tap it for the full list: yesterday to a week ahead, grouped by competition, with scorers, kick-off time and ground.
+- Always includes Zamalek, Al Ahly, Trabzonspor and Egypt; other matches count as big when two top teams meet, for major derbies, and in the late rounds of the World Cup, continental and domestic cups.
+- Scores come from ESPN's and FIFA's public feeds, only while the widget is placed or the list is open. They update every minute or two while a match on the widget is being played and the screen is on.
+
 ## 0.1.8 (2026-12-21)
 - Made System Pulse's `LIVE` toggle unmistakably clear: **OFF** shows a dark outlined switch (`[● OFF]`), **ON** fills the switch with bright accent/cream, dark **`ON`** text, and a crisp white knob (`[ON ●]`).
 - Removed the redundant manual refresh button from System Pulse (and its dead `PulseRefresh` action/callback).

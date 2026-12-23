@@ -96,6 +96,7 @@ sealed interface Act {
     data object Flip : Act
     data object Pulse : Act
     data object PulseToggleLive : Act
+    data object Matches : Act
     /** Open the in-app news reader, on this story (or on the whole list when the link is empty). */
     data class OpenStory(val link: String) : Act
     data class OpenEvent(val id: Long, val begin: Long, val end: Long, val calendarId: Long) : Act
@@ -121,7 +122,7 @@ class Rendered(
  * One widget's drawing surface. The canvas is pre-scaled so every coordinate and text size below is in dp;
  * the bitmap is rendered at the display's density (capped so RemoteViews never ships more than ~4 MB).
  */
-class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style) {
+class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style, maxPixels: Float = 360_000f) {
     val bitmap: Bitmap
     val c: Canvas
     val hits = ArrayList<Hit>()
@@ -155,9 +156,8 @@ class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style) {
 
     init {
         Ink.load(ctx)
-        // Cap density at 2.4x and total pixels at 360K (~1.4 MB max) so RemoteViews stay crisp yet lean.
+        // Cap density at 2.4x and total pixels (360K, ~1.4 MB, unless a widget asks for more) so RemoteViews stay crisp yet lean.
         var s = min(ctx.resources.displayMetrics.density, 2.4f)
-        val maxPixels = 360_000f
         if (w * h * s * s > maxPixels) s = sqrt(maxPixels / (w * h))
         bitmap = Bitmap.createBitmap(ceil(w * s).toInt().coerceAtLeast(1), ceil(h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         c = Canvas(bitmap)
