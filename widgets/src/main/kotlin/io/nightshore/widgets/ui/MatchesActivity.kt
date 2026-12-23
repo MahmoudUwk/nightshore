@@ -48,6 +48,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -70,6 +75,7 @@ import io.nightshore.widgets.data.MatchRepo
 import io.nightshore.widgets.data.MatchState
 import io.nightshore.widgets.data.Side
 import io.nightshore.widgets.data.Taste
+import io.nightshore.widgets.data.TeamColors
 import io.nightshore.widgets.data.TimeFmt
 import io.nightshore.widgets.render.MatchRender
 import io.nightshore.widgets.widget.Refresher
@@ -260,7 +266,11 @@ private fun DayChip(d: LocalDate, today: LocalDate, selected: Boolean, onClick: 
 /** The two teams with the time or score between them. Tapping unfolds the scorers and the ground. */
 @Composable
 private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, open: Boolean, onClick: () -> Unit) {
+    val ctx = LocalContext.current
     val on = m.running(now)
+    val fade = if (m.over(now)) 0.55f else 1f
+    val homeInk = remember(m.home.id, badgeRev, fade) { Color(TeamColors.of(ctx, m.home)).copy(alpha = fade) }
+    val awayInk = remember(m.away.id, badgeRev, fade) { Color(TeamColors.of(ctx, m.away)).copy(alpha = fade) }
     val score = m.state == MatchState.LIVE || m.state == MatchState.POST
     // The day is already chosen above, so only a live minute, a result or a postponement is worth repeating here.
     val status = if (m.state == MatchState.PRE && !on) "" else MatchRender.status(m, now, fmt, fresh).substringBefore(" \u00B7 ")
@@ -269,10 +279,16 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
             .fillMaxWidth()
             .padding(bottom = 6.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Ui.card)
-            .border(1.dp, if (on) Ui.cream.copy(alpha = 0.35f) else Ui.border, RoundedCornerShape(18.dp))
+            .background(if (on) Ui.cream.copy(alpha = 0.09f).compositeOver(Ui.card) else Ui.card)
+            // The edges carry the two teams' colours, as on the widget.
+            .drawBehind {
+                val band = 4.dp.toPx()
+                drawRect(homeInk, size = Size(band, size.height))
+                drawRect(awayInk, topLeft = Offset(size.width - band, 0f), size = Size(band, size.height))
+            }
+            .border(1.dp, if (on) Ui.cream.copy(alpha = 0.45f) else Ui.accent.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
             .clickable(role = Role.Button, onClickLabel = if (open) "Hide details" else "Show details", onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

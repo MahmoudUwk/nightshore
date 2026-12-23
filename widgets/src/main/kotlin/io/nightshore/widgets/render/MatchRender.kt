@@ -2,7 +2,10 @@ package io.nightshore.widgets.render
 
 import android.content.Context
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import io.nightshore.widgets.data.Badges
 import io.nightshore.widgets.data.Match
 import io.nightshore.widgets.data.MatchPick
@@ -10,7 +13,9 @@ import io.nightshore.widgets.data.MatchState
 import io.nightshore.widgets.data.Side
 import io.nightshore.widgets.data.Style
 import io.nightshore.widgets.data.Taste
+import io.nightshore.widgets.data.TeamColors
 import io.nightshore.widgets.data.TimeFmt
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -18,8 +23,10 @@ import kotlin.math.min
  * joins them. A tap anywhere opens the full list.
  */
 object MatchRender {
-    private const val ROW = 37f
-    private const val ROW_MAX = 48f
+    /** A match card with the gap under it: as designed, squeezed to get three into a two-row widget, and at most. */
+    private const val ROW = 43f
+    private const val ROW_TIGHT = 36.5f
+    private const val ROW_MAX = 50f
     private const val HEADER = 26f
     private const val COMPACT_H = 118f
 
@@ -27,8 +34,11 @@ object MatchRender {
     private fun bottom(style: Style) = if (style == Style.TRANSPARENT) 3f else 9f
 
     /** How many matches fit in a widget [h] dp high. */
-    fun capacity(h: Float, style: Style): Int =
-        if (h < COMPACT_H) 1 else ((h - top(style) - HEADER - 7f - bottom(style)) / ROW).toInt().coerceIn(1, 14)
+    fun capacity(h: Float, style: Style): Int {
+        if (h < COMPACT_H) return 1
+        val room = h - top(style) - HEADER - 7f - bottom(style)
+        return max((room / ROW).toInt(), min(3, (room / ROW_TIGHT).toInt())).coerceIn(1, 14)
+    }
 
     fun render(ctx: Context, w: Float, h: Float, style: Style, all: List<Match>, taste: Taste, fetchedAt: Long, busy: Boolean, now: Long): Rendered {
         val p = Pane(ctx, w, h, style, maxPixels = 750_000f) // small badges and text turn soft at the usual cap
@@ -72,11 +82,14 @@ object MatchRender {
         val avail = h - bottom(style) - y0
         when (shown.size) {
             0 -> p.message(emptyTitle(all, fetchedAt, busy), if (busy || fetchedAt == 0L) null else "Tap for the full list")
-            1 -> feature(p, shown[0], now, fmt, fresh, y0, avail)
+            1 -> {
+                val card = RectF(edge(p), y0, w - edge(p), y0 + avail)
+                card(p, shown[0], card, now, taste.favourite(shown[0]))
+                feature(p, shown[0], now, fmt, fresh, y0, avail)
+            }
             else -> {
-                val rowH = min(ROW_MAX, avail / shown.size)
-                val y = y0 + (avail - rowH * shown.size) / 2f
-                shown.forEachIndexed { i, m -> row(p, m, now, fmt, fresh, y + rowH * i, rowH) }
+                val rowH = min(ROW_MAX, (avail + 4f) / shown.size)
+                shown.forEachIndexed { i, m -> row(p, m, now, fmt, fresh, RectF(edge(p), y0 + rowH * i, w - edge(p), y0 + rowH * (i + 1) - 4f), taste.favourite(m)) }
             }
         }
         return p.done(describe(shown, now, fmt), Act.Matches)
@@ -114,43 +127,61 @@ object MatchRender {
         return if (lost) p.text2 else Ink.TEXT
     }
 
-    private fun row(p: Pane, m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, y: Float, rowH: Float) {
-        val cx = p.w / 2f
-        val cy = y + rowH / 2f - 6f
+    private fun edge(p: Pane) = p.pad - (if (p.style == Style.TRANSPARENT) 5f else 6f)
+
+    /**
+     * One match's card. Its edges carry the two teams' colours, home on the left and away on the right; the outline says
+     * how much it matters: gold while it is being played, stronger for a favourite, faint for the rest.
+     */
+    private fun card(p: Pane, m: Match, r: RectF, now: Long, favourite: Boolean) {
         val on = m.running(now)
-        val half = 31f
-        val badge = 22f
-        if (!m.over(now)) {
-            val pill = RectF(cx - half, cy - 10.5f, cx + half, cy + 10.5f)
-            p.c.drawRoundRect(pill, 10.5f, 10.5f, p.fill(Ink.a(if (on) Ink.CREAM else Ink.ACCENT, if (p.floating) 0.22f else 0.13f)))
-        }
+        val rad = min(13f, r.height() * 0.34f)
+        if (p.style == Style.TRANSPARENT) p.c.drawRoundRect(r, rad, rad, p.fill(Ink.a(Ink.NIGHT, 0.34f)))
+        p.c.drawRoundRect(r, rad, rad, p.fill(if (on) Ink.a(Ink.CREAM, 0.11f) else Ink.a(Ink.ACCENT, if (favourite) 0.13f else 0.05f)))
+        val shape = Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) }
+        val strength = if (m.over(now)) 0.5f else 0.95f
+        p.c.save()
+        p.c.clipPath(shape)
+        p.c.drawRect(r.left, r.top, r.left + 3.6f, r.bottom, p.fill(Ink.a(TeamColors.of(p.ctx, m.home), strength)))
+        p.c.drawRect(r.right - 3.6f, r.top, r.right, r.bottom, p.fill(Ink.a(TeamColors.of(p.ctx, m.away), strength)))
+        p.c.restore()
+        p.c.drawRoundRect(r, rad, rad, p.stroke(if (on) Ink.a(Ink.CREAM, 0.55f) else Ink.a(Ink.ACCENT, if (favourite) 0.38f else 0.20f), 0.9f, shadow = false))
+    }
+
+    private fun row(p: Pane, m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, r: RectF, favourite: Boolean) {
+        card(p, m, r, now, favourite)
+        val cx = p.w / 2f
+        val on = m.running(now)
+        val badge = if (r.height() < 37f) 19f else 22f
+        val capSize = if (r.height() < 37f) 9.4f else 10f
+        val cy = r.top + (r.height() - badge - capSize - 1.5f) / 2f + badge / 2f
         val score = m.state == MatchState.LIVE || m.state == MatchState.POST
-        val centreP = p.tp(if (score) 14f else 11.6f, if (on) Ink.CREAM else Ink.TEXT, if (score) 680 else 600)
+        val centreP = p.tp(if (score) 15f else 12.4f, if (on) Ink.CREAM else Ink.TEXT, if (score) 700 else 620)
         p.text(centre(m, now, fmt), cx, cy + centreP.textSize * 0.355f, centreP, Paint.Align.CENTER)
 
-        val bx = half + 5.5f
+        val bx = 33f
         badge(p, m.home, cx - bx - badge, cy - badge / 2, badge)
         badge(p, m.away, cx + bx, cy - badge / 2, badge)
         val nx = bx + badge + 5.5f
-        val nameW = cx - nx - min(p.pad, 10f)
+        val nameW = cx - nx - r.left - 9f
         name(p, m.home.short, nameInk(p, m, true), cx - nx, cy, nameW, Paint.Align.RIGHT)
         name(p, m.away.short, nameInk(p, m, false), cx + nx, cy, nameW, Paint.Align.LEFT)
 
         val state = status(m, now, fmt, fresh)
-        val stateP = p.tp(10f, if (on) Ink.CREAM else Ink.ACCENT, 620)
-        val capP = p.tp(10f, p.text2, 460)
+        val stateP = p.tp(capSize, if (on) Ink.CREAM else Ink.ACCENT, 620)
+        val capP = p.tp(capSize, p.text2, 460)
         val gap = if (state.isEmpty()) "" else "  \u00B7  "
-        val room = p.w - 2 * p.pad - stateP.measureText(state) - capP.measureText(gap)
+        val room = r.width() - 24f - stateP.measureText(state) - capP.measureText(gap)
         val cap = caption(m).let { if (capP.measureText(it) <= room) it else p.fit(m.comp.name, capP, room) }
         val x = cx - (stateP.measureText(state) + capP.measureText(gap + cap)) / 2f
-        val base = cy + 21.5f
+        val base = cy + badge / 2f + 1.5f + capSize * 0.86f
         p.text(state, x, base, stateP)
         p.text(gap + cap, x + stateP.measureText(state), base, capP)
     }
 
     /** Set a long name a little smaller before cutting it. */
     private fun name(p: Pane, s: String, ink: Int, x: Float, cy: Float, maxW: Float, align: Paint.Align) {
-        val size = listOf(13f, 12.4f, 11.8f, 11.2f, 10.6f).firstOrNull { p.tp(it, ink, 540).measureText(s) <= maxW } ?: 10.6f
+        val size = listOf(13f, 12.4f, 11.8f, 11.2f, 10.6f, 10.1f).firstOrNull { p.tp(it, ink, 540).measureText(s) <= maxW } ?: 10.1f
         val np = p.tp(size, ink, 540)
         p.text(p.fit(s, np, maxW), x, cy + size * 0.355f, np, align)
     }
@@ -161,9 +192,21 @@ object MatchRender {
         val on = m.running(now)
         val size = min(52f, hgt - 32f)
         val block = size + 17f
+        val inside = Path().apply { addRoundRect(RectF(1f, 1f, p.w - 1f, p.h - 1f), 24f, 24f, Path.Direction.CW) }
         val y0 = y + (hgt - block) / 2f
         val side = p.pad + (p.w / 2f - p.pad) * 0.36f
         for ((s, x, home) in listOf(Triple(m.home, side, true), Triple(m.away, p.w - side, false))) {
+            // A soft light in the team's colour, so the two sides of the card belong to them. Without a card it would hang in the air.
+            if (p.style != Style.TRANSPARENT) {
+                val glow = size * 1.15f
+                val tint = TeamColors.of(p.ctx, s)
+                p.c.save()
+                p.c.clipPath(inside)
+                p.c.drawCircle(x, y0 + size / 2, glow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(x, y0 + size / 2, glow, Ink.a(tint, 0.34f), Ink.a(tint, 0f), Shader.TileMode.CLAMP)
+                })
+                p.c.restore()
+            }
             badge(p, s, x - size / 2, y0, size)
             val np = p.tp(12.5f, nameInk(p, m, home), 560)
             p.text(p.fit(s.short, np, (side - 4f) * 2f), x, y0 + size + 14f, np, Paint.Align.CENTER)

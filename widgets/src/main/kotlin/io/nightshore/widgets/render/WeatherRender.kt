@@ -29,13 +29,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 object WeatherRender {
+    private const val HEAT = 0xFFF5A488.toInt()
 
     fun render(
         ctx: Context, w: Float, h: Float, style: Style, wx: Weather?, busy: Boolean, detail: Detail, now: Long,
         stripPreferred: Boolean = false, static: Boolean = false,
     ): Rendered {
         val p = Pane(ctx, w, h, style)
-        p.background()
+        val scenes = wx != null && !static && SkyRender.allowed(ctx)
+        p.background(surface = !scenes)
         if (wx == null) {
             val missingLoc = WeatherRepo.target(ctx) == null
             when {
@@ -82,7 +84,8 @@ object WeatherRender {
             if (h < 118f) strip(p, wx, now) else full(p, wx, busy, detail, now)
             null
         }
-        return p.done("${wx.place}, ${deg(wx.temp)}, ${skyLabel(wx.code)}, feels like ${deg(wx.feels)}", Act.Hourly, clockBand)
+        val sky = if (scenes) SkyRender.turns(wx, w, h, p.pad + 18f, if (h < 118f) h * 0.36f else if (showClock) 92f else 32f, now) else emptyList()
+        return p.done("${wx.place}, ${deg(wx.temp)}, ${skyLabel(wx.code)}, feels like ${deg(wx.feels)}", Act.Hourly, clockBand, sky)
     }
 
     /** Static fallback of the expanded live TextClock header for previews & screenshots. */
@@ -242,7 +245,8 @@ object WeatherRender {
 
         // Right-hand panel
         // Grows with the widget, but only so far: a very tall chart would exaggerate small temperature changes.
-        val panelH = 64f + (extra * 0.7f).coerceAtMost(40f)
+        // The days below take the first of it, for their rain chance and range bars.
+        val panelH = 64f + ((extra - 22f).coerceAtLeast(0f) * 0.7f).coerceAtMost(40f)
         val x0 = max(pad + leftW + 16f, p.w * 0.5f)
         val panel = RectF(x0, top, p.w - pad, top + panelH)
         if (panel.width() >= 84f) {
@@ -288,24 +292,43 @@ object WeatherRender {
         val labelP = p.tp(9.5f, p.text2, 650, spacing = 0.1f)
         val hiP = p.tp(12f, Ink.TEXT, 560)
         val loP = p.tp(12f, p.text2, 450)
-        val gap = 5f
+        val gap = 4f
         fun inlineW() = days.maxOf { hiP.measureText(deg(it.hi)) + gap + loP.measureText(deg(it.lo)) }
         fun stackedW() = days.maxOf { max(hiP.measureText(deg(it.hi)), max(loP.measureText(deg(it.lo)), 23f)) }
+        val fahrenheit = Prefs(p.ctx).fahrenheit
         val availH = y1 - y0
-        var inline = inlineW() + 8f <= (x1 - x0) / days.size
+        // Two double-digit figures side by side need a slightly smaller size; that beats stacking them.
+        var inline = listOf(12f, 11.4f, 10.7f).any { size ->
+            hiP.textSize = size
+            loP.textSize = size
+            inlineW() + 5f <= (x1 - x0) / days.size
+        }
         if (!inline) {
+            hiP.textSize = 12f
+            loP.textSize = 12f
             val fitDays = ((x1 - x0) / (stackedW() + 4f)).toInt().coerceIn(1, 5)
             days = days.take(fitDays)
-            inline = availH < 54f && inlineW() + 8f <= (x1 - x0) / days.size
+            inline = availH < 54f && inlineW() + 5f <= (x1 - x0) / days.size
         }
-        val g = if (availH >= 62f) 21f else if (inline) 19f else 17f
         val textH = if (inline) 12f else 25f
-        val contentH = 8f + 5f + g + 5f + textH
+        // What is left over goes to the rain chance first, then to a bar placing each day's range within the week's.
+        val wet = days.any { it.pop >= 30 }
+        val rainH = if (wet && inline && availH >= 8f + 5f + 18f + 5f + textH + 11.5f) 11.5f else 0f
+        val barH = if (inline && availH >= 8f + 5f + 20f + 5f + textH + rainH + 9f + 6f) 9f else 0f
+        val g = (availH - (8f + 5f + 5f + textH + rainH + barH)).coerceIn(17f, if (barH > 0f) 24f else 21f).let { if (!inline) min(it, 19f) else it }
+        val contentH = 8f + 5f + g + 5f + textH + rainH + barH
         val oy = y0 + ((availH - contentH) / 2).coerceAtLeast(0f)
         val colW = (x1 - x0) / days.size
+        val weekLo = days.minOf { it.lo }
+        val weekHi = max(days.maxOf { it.hi }, weekLo + 1.0)
         for ((i, d) in days.withIndex()) {
             val cx = x0 + colW * (i + 0.5f)
             val label = d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase(Locale.getDefault()).take(3)
+            if (d.date == today && availH >= contentH + 5f) {
+                val cell = RectF(cx - colW / 2 + 1.5f, max(y0, oy - 6f), cx + colW / 2 - 1.5f, min(y1 + 3f, oy + contentH + 5f))
+                p.c.drawRoundRect(cell, 11f, 11f, p.fill(Ink.a(Ink.ACCENT, if (p.floating) 0.16f else 0.09f)))
+                p.c.drawRoundRect(cell, 11f, 11f, p.stroke(Ink.a(Ink.ACCENT, 0.26f), 0.8f, shadow = false))
+            }
             labelP.color = if (d.date == today) Ink.ACCENT else p.text2
             // Letter-spacing adds trailing space; nudge so the caps sit optically centred.
             p.text(label, cx + labelP.textSize * 0.05f, oy + 8f, labelP, Paint.Align.CENTER)
@@ -317,11 +340,31 @@ object WeatherRender {
                 val total = hiP.measureText(hi) + gap + loP.measureText(lo)
                 p.text(hi, cx - total / 2, ty, hiP)
                 p.text(lo, cx + total / 2, ty, loP, Paint.Align.RIGHT)
+                if (barH > 0f) {
+                    val bw = min(colW - 18f, 38f)
+                    val bx = cx - bw / 2
+                    val by = ty + 7.5f
+                    fun at(t: Double) = bx + ((t - weekLo) / (weekHi - weekLo) * bw).toFloat()
+                    p.c.drawLine(bx, by, bx + bw, by, p.stroke(Ink.a(Ink.ACCENT, 0.16f), 3f, shadow = false))
+                    val a = at(d.lo)
+                    val b = max(at(d.hi), a + 1f)
+                    p.c.drawLine(a, by, b, by, p.stroke(Ink.TEXT, 3f, shadow = false).apply {
+                        shader = LinearGradient(a, 0f, b, 0f, warmth(d.lo, fahrenheit), warmth(d.hi, fahrenheit), Shader.TileMode.CLAMP)
+                    })
+                }
+                if (rainH > 0f && d.pop >= 30) p.text("${d.pop}%", cx, ty + barH + 11.5f, p.tp(9.8f, Ink.RAIN, 580), Paint.Align.CENTER)
             } else {
                 p.text(deg(d.hi), cx, ty, hiP, Paint.Align.CENTER)
                 p.text(deg(d.lo), cx, ty + 13f, loP, Paint.Align.CENTER)
             }
         }
+    }
+
+    /** Blue at freezing through the sun's cream at 20 degrees to coral in real heat: the same colour always means the same warmth. */
+    private fun warmth(t: Double, fahrenheit: Boolean): Int {
+        val c = (if (fahrenheit) (t - 32) / 1.8 else t).toFloat()
+        return if (c <= 20f) androidx.core.graphics.ColorUtils.blendARGB(Ink.RAIN, Ink.CREAM, (c / 20f).coerceIn(0f, 1f))
+        else androidx.core.graphics.ColorUtils.blendARGB(Ink.CREAM, HEAT, ((c - 20f) / 14f).coerceIn(0f, 1f))
     }
 
     /** Next 12 hours: smoothed temperature line over a fading fill, with rain-chance bars on the baseline. */
@@ -373,12 +416,17 @@ object WeatherRender {
         val iHi = (1 until n).maxByOrNull { hrs[it].temp } ?: return
         val iLo = (1 until n).minByOrNull { hrs[it].temp } ?: return
         fun clampX(x: Float, s: String) = x.coerceIn(r.left + valP.measureText(s) / 2 + 1f, r.right - valP.measureText(s) / 2 - 1f)
+        // A rim in the card's own colour keeps the figures clear of the line they sit on.
+        fun value(s: String, x: Float, y: Float) {
+            if (!p.floating) p.text(s, x, y, p.tp(9f, Ink.a(Ink.SURFACE, 0.72f), 560).apply { this.style = Paint.Style.STROKE; strokeWidth = 3.4f; strokeJoin = Paint.Join.ROUND }, Paint.Align.CENTER)
+            p.text(s, x, y, valP, Paint.Align.CENTER)
+        }
         val hiS = deg(hrs[iHi].temp)
-        p.text(hiS, clampX(xs[iHi], hiS), ys[iHi] - 5f, valP, Paint.Align.CENTER)
+        value(hiS, clampX(xs[iHi], hiS), ys[iHi] - 5f)
         val loS = deg(hrs[iLo].temp)
         if (iLo != iHi && hiS != loS && kotlin.math.abs(xs[iLo] - xs[iHi]) > 22f && ys[iLo] - 5f - 9f > r.top) {
             valP.color = p.text2
-            p.text(loS, clampX(xs[iLo], loS), ys[iLo] - 5f, valP, Paint.Align.CENTER)
+            value(loS, clampX(xs[iLo], loS), ys[iLo] - 6f)
         }
     }
 

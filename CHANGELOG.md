@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (2026-12-23)
+- **Matches**: every game now sits in its own outlined card, edged in the two teams' colours. Gold marks a game being played, and your favourites stand out from the rest. The full list matches.
+- **Living sky** behind the Weather widget: slow rain, snow, twinkling stars, sun rays and drifting cloud that follow the real conditions, and an aurora now and then on dry nights. It rests between scenes, stops in Battery Saver, and can be switched off under **Settings → Appearance**.
+- **Weather**: each day shows its chance of rain and a bar placing its temperatures within the week, blue for cold to cream for warm, and today is outlined.
+- Fixed the Weather chart and hourly row starting from the forecast temperature instead of the current one shown beside them.
+
 ## 0.2.0 (2026-12-23)
 - New **Matches** widget: football fixtures and live scores. One row shows the next big match, two rows the big games, and taller sizes add more of today and the coming days. Each team appears once, on its nearest match. Tap it for every match from yesterday to a week ahead, with scorers, kick-off time and ground.
 - **Make it yours** under **Widgets → Matches**: pick favourite teams from more than 300 clubs and countries, and choose which of 18 competitions to follow. Favourites always show, whatever the competition.

@@ -97,6 +97,8 @@ import io.nightshore.widgets.render.NewsList
 import io.nightshore.widgets.render.NewsRender
 import io.nightshore.widgets.render.PulseRender
 import io.nightshore.widgets.render.Rendered
+import io.nightshore.widgets.render.SkyMove
+import io.nightshore.widgets.render.SkyScene
 import io.nightshore.widgets.render.WeatherRender
 import io.nightshore.widgets.ui.HourlyActivity
 import io.nightshore.widgets.ui.LinkActivity
@@ -183,10 +185,37 @@ private fun fxViews(ctx: Context, f: Fx): RemoteViews {
     }
 }
 
+/** The slow weather behind the figures: a flipper that turns between scenes and stillness. */
+private fun skyViews(ctx: Context, turns: List<SkyScene>): RemoteViews = RemoteViews(ctx.packageName, R.layout.sky).apply {
+    removeAllViews(R.id.sky)
+    for (t in turns) {
+        val layout = when {
+            t.still -> R.layout.sky_still
+            t.move == SkyMove.RAIN -> R.layout.sky_rain
+            t.move == SkyMove.SNOW -> R.layout.sky_snow
+            t.move == SkyMove.CLOUD -> R.layout.sky_cloud
+            else -> R.layout.sky_blend
+        }
+        addView(R.id.sky, RemoteViews(ctx.packageName, layout).apply {
+            listOf(R.id.sky_1, R.id.sky_2, R.id.sky_3).zip(t.frames).forEach { (id, b) -> setImageViewBitmap(id, b) }
+        })
+    }
+}
+
 /** The rendered bitmap, animated vector overlays, live TextClock views, and invisible tap targets. */
 @Composable
 private fun Layers(r: Rendered, middle: (@Composable () -> Unit)? = null) {
     val ctx = LocalContext.current
+    if (r.sky.isNotEmpty()) {
+        // The surface is a view here instead of part of the bitmap, so the sky can sit between it and the figures.
+        val prefs = Prefs(ctx)
+        val surface = when (prefs.style(Kind.WEATHER)) {
+            Style.GLASS -> GlanceModifier.background(ColorProvider(Color(Ink.a(Ink.SURFACE, prefs.glassAlpha / 100f))))
+            Style.OUTLINE -> GlanceModifier.background(ColorProvider(Color(0x1A0B1220)))
+            Style.TRANSPARENT -> GlanceModifier
+        }
+        Box(surface.fillMaxSize().cornerRadius(24.dp)) { AndroidRemoteViews(skyViews(ctx, r.sky), GlanceModifier.fillMaxSize()) }
+    }
     Box(GlanceModifier.fillMaxSize()) {
         Image(
             provider = ImageProvider(r.bitmap),

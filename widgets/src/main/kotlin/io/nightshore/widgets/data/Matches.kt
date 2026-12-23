@@ -26,6 +26,8 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.max
+import kotlin.math.min
 
 enum class MatchState { PRE, LIVE, POST, OFF }
 
@@ -53,7 +55,8 @@ class Comp(val id: String, val slug: String, val name: String, val group: Group,
     companion object { const val NEVER = 9 }
 }
 
-class Side(val id: String, val name: String, val short: String, val logo: String)
+/** [tint] is the team's own colour as the feed gives it, or 0; see [TeamColors] for one that is fit to draw. */
+class Side(val id: String, val name: String, val short: String, val logo: String, val tint: Int = 0)
 
 class Goal(val home: Boolean, val text: String)
 
@@ -472,7 +475,8 @@ object MatchRepo {
     private fun side(c: JSONObject): Side {
         val t = c.getJSONObject("team")
         val name = t.optString("displayName")
-        return Side(t.optString("id").ifEmpty { c.optString("id") }, name, SHORT[name] ?: t.optString("shortDisplayName").ifEmpty { name }, t.optString("logo"))
+        return Side(t.optString("id").ifEmpty { c.optString("id") }, name, SHORT[name] ?: t.optString("shortDisplayName").ifEmpty { name }, t.optString("logo"),
+            tint = TeamColors.pick(t.optString("color"), t.optString("alternateColor")))
     }
 
     /** ESPN writes "2026-12-26T12:30Z", without seconds. */
@@ -582,7 +586,7 @@ object MatchRepo {
 
     private fun write(f: File, list: List<Match>) {
         val arr = JSONArray()
-        fun Side.json() = JSONArray().put(id).put(name).put(short).put(logo)
+        fun Side.json() = JSONArray().put(id).put(name).put(short).put(logo).put(tint)
         for (m in list) arr.put(
             JSONObject().put("i", m.id).put("c", m.comp.id).put("g", m.stage).put("t", m.at).put("k", m.timeKnown)
                 .put("h", m.home.json()).put("a", m.away.json()).put("hs", m.homeScore).put("as", m.awayScore)
@@ -597,7 +601,7 @@ object MatchRepo {
     private fun read(f: File): List<Match> = runCatching {
         if (!f.exists()) return emptyList()
         val arr = JSONArray(f.readText())
-        fun JSONArray.side() = Side(getString(0), getString(1), getString(2), getString(3))
+        fun JSONArray.side() = Side(getString(0), getString(1), getString(2), getString(3), optInt(4))
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
             val comp = Football.comp(o.getString("c")) ?: return@mapNotNull null
@@ -719,11 +723,70 @@ object Badges {
     }
 }
 
+/** A colour for each team that reads on a dark card: the feed's when it has one, otherwise the main colour of the badge. */
+object TeamColors {
+    private const val NEUTRAL = 0xFFC3CCDA.toInt()
+    private val fromBadge = LruCache<String, Int>(120)
+
+    /** The kit colour, or the second one when the first is black; 0 when the feed has neither. */
+    fun pick(first: String, second: String): Int {
+        val colors = listOf(first, second).mapNotNull { h -> h.takeIf { it.length == 6 }?.toIntOrNull(16)?.or(0xFF000000.toInt()) }
+        if (colors.isEmpty()) return 0
+        return colors.firstOrNull { brightest(it) > 0x46 } ?: NEUTRAL
+    }
+
+    fun of(ctx: Context, side: Side): Int {
+        if (side.tint != 0) return readable(side.tint)
+        fromBadge.get(side.id)?.let { return it }
+        val badge = Badges.get(ctx, side) ?: return NEUTRAL
+        return readable(dominant(badge)).also { fromBadge.put(side.id, it) }
+    }
+
+    private fun brightest(c: Int) = max(c shr 16 and 255, max(c shr 8 and 255, c and 255))
+
+    /** Navy and claret are lifted until they show against the card; the hue stays. */
+    private fun readable(c: Int): Int {
+        val hsl = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(c, hsl)
+        hsl[2] = hsl[2].coerceIn(0.50f, 0.90f)
+        hsl[1] = min(hsl[1], 0.74f)
+        return androidx.core.graphics.ColorUtils.HSLToColor(hsl)
+    }
+
+    /** The hue that covers most of the badge, weighted by how vivid it is. A badge with no real colour is neutral. */
+    private fun dominant(badge: Bitmap): Int {
+        val n = 28
+        val small = Bitmap.createScaledBitmap(badge, n, n, true)
+        val px = IntArray(n * n)
+        small.getPixels(px, 0, n, 0, 0, n, n)
+        val weight = FloatArray(18)
+        val rgb = Array(18) { FloatArray(3) }
+        var solid = 0
+        val hsv = FloatArray(3)
+        for (c in px) {
+            if (c ushr 24 < 200) continue
+            solid++
+            android.graphics.Color.colorToHSV(c, hsv)
+            if (hsv[1] < 0.35f || hsv[2] < 0.25f) continue
+            val bin = (hsv[0] / 20f).toInt().coerceIn(0, 17)
+            val v = hsv[1] * hsv[2]
+            weight[bin] += v
+            rgb[bin][0] += (c shr 16 and 255) * v; rgb[bin][1] += (c shr 8 and 255) * v; rgb[bin][2] += (c and 255) * v
+        }
+        val best = weight.indices.maxByOrNull { weight[it] } ?: return NEUTRAL
+        if (solid == 0 || weight[best] < solid * 0.05f) return NEUTRAL
+        return android.graphics.Color.rgb((rgb[best][0] / weight[best]).toInt(), (rgb[best][1] / weight[best]).toInt(), (rgb[best][2] / weight[best]).toInt())
+    }
+}
+
 /** Made-up fixtures for the in-app preview before anything is loaded, and for screenshots. No real badges. */
 object MatchDemo {
-    private fun side(n: String) = Side("demo-$n", n, n, "")
+    private val KITS = listOf(0xFFE4002B, 0xFF3D7DE0, 0xFFF2B632, 0xFF2FA36B, 0xFF99C5EA, 0xFFD95F30, 0xFFF4F6FA, 0xFF8B5CD6, 0xFF35B6B4, 0xFFC23B6B).map { it.toInt() }
+    private var next = 0
+    private fun side(n: String) = Side("demo-$n", n, n, "", KITS[next++ % KITS.size])
 
     fun matches(now: Long): List<Match> {
+        next = 0
         val h = 3_600_000L
         fun m(i: Int, comp: String, stage: String, at: Long, a: String, b: String, s: MatchState, x: Int = 0, y: Int = 0, clock: String = "") =
             Match("demo$i", Football.comp(comp)!!, stage, at, true, side(a), side(b), x, y, s, clock, "", "National Stadium", emptyList())

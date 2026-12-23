@@ -113,7 +113,7 @@ private fun Sheet(onDismiss: () -> Unit) {
                 val wDp = maxWidth.value
                 val header = remember(wDp) {
                     // The widget's own renderer, with both the sparkline and the arc's caption line.
-                    WeatherRender.render(ctx, wDp, 178f, Style.TRANSPARENT, wx, false, Detail.ARC, now).bitmap.asImageBitmap()
+                    WeatherRender.render(ctx, wDp, 178f, Style.TRANSPARENT, wx, false, Detail.ARC, now, static = true).bitmap.asImageBitmap()
                 }
                 Image(header, contentDescription = "${wx.place} ${deg(wx.temp)} ${skyLabel(wx.code)}", modifier = Modifier.size(maxWidth, 178.dp))
             }

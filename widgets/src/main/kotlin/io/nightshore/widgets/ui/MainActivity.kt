@@ -756,6 +756,10 @@ private fun SettingsTab(
             valueRange = 45f..60f,
             colors = SliderDefaults.colors(thumbColor = Ui.accent, activeTrackColor = Ui.accent, inactiveTrackColor = Ui.surface),
         )
+        ToggleRow("Living sky", "Slow rain, snow, stars, sun and aurora behind the weather. Rests between scenes and in Battery Saver.", remember(rev) { prefs.skyScenes }) { on ->
+            prefs.skyScenes = on
+            onRestyle()
+        }
         ToggleRow("Animations", "Weather, clock & agenda (Pulse is always on).", remember(rev) { prefs.widgetMotion }) { on ->
             prefs.widgetMotion = on
             onRestyle()

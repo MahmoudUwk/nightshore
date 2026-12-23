@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three stills melting into one another: aurora, twinkling stars, sun rays. -->
+<ViewFlipper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:animateFirstView="false"
+    android:autoStart="true"
+    android:flipInterval="5200"
+    android:importantForAccessibility="noHideDescendants"
+    android:inAnimation="@anim/sky_blend_in"
+    android:outAnimation="@anim/sky_blend_out">
+    <ImageView
+        android:id="@+id/sky_1"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+    <ImageView
+        android:id="@+id/sky_2"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+    <ImageView
+        android:id="@+id/sky_3"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+</ViewFlipper>

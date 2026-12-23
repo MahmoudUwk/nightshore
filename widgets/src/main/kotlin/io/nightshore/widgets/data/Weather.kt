@@ -78,7 +78,9 @@ class Weather(
     val days: List<Day>,
 ) {
     /** Hours from the current one onward. */
+    /** From the current hour on. The first one carries the measured temperature, so "now" reads the same everywhere. */
     fun hoursFrom(now: Long): List<Hour> = allHours.filter { it.at > now - 3_600_000L }
+        .mapIndexed { i, h -> if (i == 0 && h.at <= now) Hour(h.at, temp, h.pop, code, isDay, wind) else h }
 
     /** Sunrise/sunset pair bracketing [now]: (start, end, isDaylight). */
     fun sunSpan(now: Long): Triple<Long, Long, Boolean>? {

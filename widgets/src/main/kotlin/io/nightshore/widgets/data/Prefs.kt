@@ -94,6 +94,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("widget_motion", false)
         set(v) = sp.edit().putBoolean("widget_motion", v).apply()
 
+    /** Slow rain, snow, stars, sun and aurora behind the weather, with still pauses in between. */
+    var skyScenes: Boolean
+        get() = sp.getBoolean("sky_scenes", true)
+        set(v) = sp.edit().putBoolean("sky_scenes", v).apply()
+
     /** Opt-in screen-on-only live updates for the System Pulse widget (off by default). */
     var pulseLive: Boolean
         get() = sp.getBoolean("pulse_live", false)

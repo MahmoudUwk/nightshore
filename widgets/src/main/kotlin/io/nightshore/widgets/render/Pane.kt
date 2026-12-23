@@ -117,6 +117,8 @@ class Rendered(
     val bitmap: Bitmap, val hits: List<Hit>, val description: String, val base: Act,
     val list: NewsList? = null,
     val clockBand: ClockBand? = null, val fx: List<Fx> = emptyList(),
+    /** Scenes to play behind [bitmap], which then comes without its surface. */
+    val sky: List<SkyScene> = emptyList(),
 )
 
 /**
@@ -165,13 +167,14 @@ class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style, maxPi
         c.scale(s, s)
     }
 
-    fun background() {
+    /** With [surface] false only the sheen and outline are drawn, for a widget whose fill is a layer of its own. */
+    fun background(surface: Boolean = true) {
         val r = RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f)
         val rad = min(24f, h * 0.32f)
         when (style) {
             Style.TRANSPARENT -> Unit
             Style.GLASS -> {
-                c.drawRoundRect(r, rad, rad, fill(Ink.a(Ink.SURFACE, glassAlpha)))
+                if (surface) c.drawRoundRect(r, rad, rad, fill(Ink.a(Ink.SURFACE, glassAlpha)))
                 // A faint top-lit sheen is what makes the flat fill read as glass.
                 val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(0f, 0f, 0f, h * 0.7f, 0x16FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
@@ -180,7 +183,7 @@ class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style, maxPi
                 c.drawRoundRect(r, rad, rad, stroke(Ink.BORDER, 1f, shadow = false))
             }
             Style.OUTLINE -> {
-                c.drawRoundRect(r, rad, rad, fill(0x1A0B1220))
+                if (surface) c.drawRoundRect(r, rad, rad, fill(0x1A0B1220))
                 c.drawRoundRect(r, rad, rad, stroke(Ink.a(Ink.ACCENT, 0.5f), 1f, shadow = false))
             }
         }
@@ -262,8 +265,8 @@ class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style, maxPi
         if ((always || motionOn) && w > 2 && h > 2) fxList += Fx(kind, x.coerceAtLeast(0f), (y + bandY).coerceAtLeast(0f), w, h, color)
     }
 
-    fun done(description: String, base: Act, clockBand: ClockBand? = null) =
-        Rendered(bitmap, hits, description, base, clockBand = clockBand, fx = fxList)
+    fun done(description: String, base: Act, clockBand: ClockBand? = null, sky: List<SkyScene> = emptyList()) =
+        Rendered(bitmap, hits, description, base, clockBand = clockBand, fx = fxList, sky = sky)
 }
 
 object Fonts {

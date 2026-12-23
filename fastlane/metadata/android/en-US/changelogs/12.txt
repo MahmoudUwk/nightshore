@@ -1,0 +1,3 @@
+- Matches: each game in its own card, edged in the two teams' colours.
+- Weather: a slow living sky with rain, snow, stars, sun and an occasional aurora. Turn it off under Settings > Appearance.
+- Weather: rain chance and temperature bars for each day.

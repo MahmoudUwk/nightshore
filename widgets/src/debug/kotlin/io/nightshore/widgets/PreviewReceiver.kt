@@ -47,6 +47,16 @@ class PreviewReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         val ctx = context.applicationContext
+        if (intent.hasExtra("code")) {
+            // Pretend it is this weather until the next fetch: --ei code 73 --ez night true
+            val prefs = io.nightshore.widgets.data.Prefs(ctx)
+            prefs.weatherJson = org.json.JSONObject(prefs.weatherJson!!).also {
+                it.getJSONObject("current").put("weather_code", intent.getIntExtra("code", 0)).put("is_day", if (intent.getBooleanExtra("night", false)) 0 else 1)
+            }.toString()
+            kotlinx.coroutines.runBlocking { io.nightshore.widgets.widget.Refresher.redraw(ctx) }
+            pending.finish()
+            return
+        }
         val w = intent.getFloatExtra("w", 290f)
         val h1 = intent.getFloatExtra("h1", 77f)
         val h2 = intent.getFloatExtra("h2", 166f)
@@ -91,6 +101,22 @@ class PreviewReceiver : BroadcastReceiver() {
                         save("matches${n}_$t", MatchRender.render(ctx, w, hh, s, matches, taste, intent.getLongExtra("matchAt", now), false, intent.getLongExtra("matchAt", now)).bitmap)
                     }
                     save("news4_$t", NewsRender.render(ctx, w, 320f, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
+                }
+                if (demo && wx != null) {
+                    // A clear night with its aurora, put together the way the launcher does it.
+                    val night = Weather(wx.place, wx.fetchedAt, wx.zone, wx.temp, wx.feels, 0, false, wx.wind, wx.humidity, wx.windUnit, wx.allHours, wx.days)
+                    val front = WeatherRender.render(ctx, w, h2, Style.GLASS, night, false, Detail.SPARK, now)
+                    front.sky.firstOrNull { it.move == io.nightshore.widgets.render.SkyMove.BLEND && it.frames.firstOrNull()?.width == 220 }?.let { a ->
+                        val out = Bitmap.createBitmap(front.bitmap.width, front.bitmap.height, Bitmap.Config.ARGB_8888)
+                        val c = android.graphics.Canvas(out)
+                        val r = android.graphics.RectF(0f, 0f, out.width.toFloat(), out.height.toFloat())
+                        val rad = 24f * out.width / w
+                        c.clipPath(android.graphics.Path().apply { addRoundRect(r, rad, rad, android.graphics.Path.Direction.CW) })
+                        c.drawColor(io.nightshore.widgets.render.Ink.a(io.nightshore.widgets.render.Ink.SURFACE, 0.52f))
+                        c.drawBitmap(a.frames[1], null, r, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                        c.drawBitmap(front.bitmap, 0f, 0f, null)
+                        save("sky_aurora", out)
+                    }
                 }
                 save("agenda_empty", AgendaRender.render(ctx, w, h2, Style.GLASS, AgendaData(true, emptyList(), null), now).bitmap)
                 glanceCheck(ctx, dir, w, h1, h2, h3)

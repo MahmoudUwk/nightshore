@@ -5,7 +5,7 @@ Privacy and simplicity:
 - No AI models or AI APIs anywhere in the app
 - No ads, accounts, subscriptions, or payments
 - Standalone: no dependency on any other installed app
-- No bundled media; widget animations are off by default
+- No bundled media; the slow sky behind the weather rests between scenes and can be turned off, and other animations are off by default
 
 Widgets:
 - Weather & Weather strip: Current conditions, feels-like or rain/snow heads-up, 5-day or hourly row (tap to flip), sparkline or daylight/moon arc, and an automatic live clock header when expanded taller.

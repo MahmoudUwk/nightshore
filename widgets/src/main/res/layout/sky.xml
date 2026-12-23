@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Turns between a scene and stillness. While an empty turn is up, the launcher draws no frames at all. -->
+<ViewFlipper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sky"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:animateFirstView="false"
+    android:autoStart="true"
+    android:flipInterval="16000"
+    android:importantForAccessibility="noHideDescendants"
+    android:inAnimation="@anim/sky_in"
+    android:outAnimation="@anim/sky_out" />
