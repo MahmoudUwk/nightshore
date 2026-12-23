@@ -122,6 +122,15 @@ class Rendered(
 )
 
 /**
+ * Android refuses a widget update whose pictures add up to more than one and a half screens, and a launcher may ask for
+ * three sizes of the same widget at once. This is one size's share in pixels, with some to spare: about 1.1 million on a
+ * 1080 x 2424 phone, under half a million on a 720p one.
+ */
+object PictureBudget {
+    fun perSize(ctx: Context): Float = ctx.resources.displayMetrics.let { it.widthPixels.toFloat() * it.heightPixels * 1.5f * 0.92f / 3f }
+}
+
+/**
  * One widget's drawing surface. The canvas is pre-scaled so every coordinate and text size below is in dp;
  * the bitmap is rendered at the display's density (capped so RemoteViews never ships more than ~4 MB).
  */
@@ -161,7 +170,8 @@ class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style, maxPi
         Ink.load(ctx)
         // Cap density at 2.4x and total pixels (360K, ~1.4 MB, unless a widget asks for more) so RemoteViews stay crisp yet lean.
         var s = min(ctx.resources.displayMetrics.density, 2.4f)
-        if (w * h * s * s > maxPixels) s = sqrt(maxPixels / (w * h))
+        val cap = min(maxPixels, PictureBudget.perSize(ctx))
+        if (w * h * s * s > cap) s = sqrt(cap / (w * h))
         bitmap = Bitmap.createBitmap(ceil(w * s).toInt().coerceAtLeast(1), ceil(h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         c = Canvas(bitmap)
         c.scale(s, s)

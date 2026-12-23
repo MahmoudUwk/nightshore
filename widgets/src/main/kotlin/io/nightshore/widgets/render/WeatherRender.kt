@@ -84,7 +84,7 @@ object WeatherRender {
             if (h < 118f) strip(p, wx, now) else full(p, wx, busy, detail, now)
             null
         }
-        val sky = if (scenes) SkyRender.turns(wx, w, h, p.pad + 18f, if (h < 118f) h * 0.36f else if (showClock) 92f else 32f, now) else emptyList()
+        val sky = if (scenes) SkyRender.turns(wx, w, h, PictureBudget.perSize(ctx) - p.bitmap.width * p.bitmap.height, p.pad + 18f, if (h < 118f) h * 0.36f else if (showClock) 92f else 32f, now) else emptyList()
         return p.done("${wx.place}, ${deg(wx.temp)}, ${skyLabel(wx.code)}, feels like ${deg(wx.feels)}", Act.Hourly, clockBand, sky)
     }
 

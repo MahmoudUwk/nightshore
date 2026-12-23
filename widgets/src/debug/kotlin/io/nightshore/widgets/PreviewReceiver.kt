@@ -106,7 +106,7 @@ class PreviewReceiver : BroadcastReceiver() {
                     // A clear night with its aurora, put together the way the launcher does it.
                     val night = Weather(wx.place, wx.fetchedAt, wx.zone, wx.temp, wx.feels, 0, false, wx.wind, wx.humidity, wx.windUnit, wx.allHours, wx.days)
                     val front = WeatherRender.render(ctx, w, h2, Style.GLASS, night, false, Detail.SPARK, now)
-                    front.sky.firstOrNull { it.move == io.nightshore.widgets.render.SkyMove.BLEND && it.frames.firstOrNull()?.width == 220 }?.let { a ->
+                    front.sky.firstOrNull { it.move == io.nightshore.widgets.render.SkyMove.BLEND && it.frames.firstOrNull()?.let { f -> f.width * f.height < 45_000 } == true }?.let { a ->
                         val out = Bitmap.createBitmap(front.bitmap.width, front.bitmap.height, Bitmap.Config.ARGB_8888)
                         val c = android.graphics.Canvas(out)
                         val r = android.graphics.RectF(0f, 0f, out.width.toFloat(), out.height.toFloat())

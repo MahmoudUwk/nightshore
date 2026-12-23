@@ -50,31 +50,36 @@ object SkyRender {
      * over at the first one each time the widget is redrawn, and most looks at a home screen are over before the second,
      * so on dry nights one redraw in three opens with the aurora.
      */
-    fun turns(wx: Weather, w: Float, h: Float, sunX: Float, sunY: Float, now: Long): List<SkyScene> {
+    fun turns(wx: Weather, w: Float, h: Float, room: Float, sunX: Float, sunY: Float, now: Long): List<SkyScene> {
         val sky = skyOf(wx.code)
-        fun night(usual: SkyScene) = if (now / (15 * 60_000L) % 3 == 0L) listOf(aurora(w, h), STILL, usual, STILL) else listOf(usual, STILL, aurora(w, h), STILL)
+        // [room] is what the widget may still carry. The aurora is all softness and stretches well, so it takes least.
+        val glow = (room * 0.09f).coerceIn(12_000f, 44_000f)
+        val spare = (room - 3 * glow).coerceAtLeast(30_000f)
+        val one = min(260_000f, spare)
+        val three = min(170_000f, spare / 3f)
+        fun night(usual: SkyScene) = if (now / (15 * 60_000L) % 3 == 0L) listOf(aurora(w, h, glow), STILL, usual, STILL) else listOf(usual, STILL, aurora(w, h, glow), STILL)
         return when (sky) {
-            Sky.RAIN, Sky.THUNDER -> listOf(rain(w, h, 46), STILL)
-            Sky.DRIZZLE -> listOf(rain(w, h, 24), STILL)
-            Sky.SNOW -> listOf(snow(w, h), STILL)
+            Sky.RAIN, Sky.THUNDER -> listOf(rain(w, h, one, 46), STILL)
+            Sky.DRIZZLE -> listOf(rain(w, h, one, 24), STILL)
+            Sky.SNOW -> listOf(snow(w, h, one), STILL)
             Sky.CLEAR, Sky.PARTLY ->
-                if (wx.isDay) listOf(sun(w, h, sunX, sunY), STILL) else night(stars(w, h))
-            Sky.CLOUDY, Sky.FOG -> if (wx.isDay) listOf(clouds(w, h), STILL) else night(clouds(w, h))
+                if (wx.isDay) listOf(sun(w, h, three, sunX, sunY), STILL) else night(stars(w, h, three))
+            Sky.CLOUDY, Sky.FOG -> if (wx.isDay) listOf(clouds(w, h, one), STILL) else night(clouds(w, h, one))
         }
     }
 
     private fun bitmap(w: Float, h: Float, scale: Float) = Bitmap.createBitmap((w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
 
     /** Draws in dp at [scale], or less when that would pass [budget] pixels: a widget may only carry so much picture. */
-    private inline fun draw(w: Float, h: Float, scale: Float, budget: Float = 170_000f, body: Canvas.() -> Unit): Bitmap {
+    private inline fun draw(w: Float, h: Float, scale: Float, budget: Float, body: Canvas.() -> Unit): Bitmap {
         val s = min(scale, sqrt(budget / (w * h)))
         return bitmap(w, h, s).also { Canvas(it).apply { scale(s, s); body() } }
     }
 
     /** Thin slanted streaks. Whatever leaves the bottom edge re-enters at the top, so the tile has no seam. */
-    private fun rain(w: Float, h: Float, count: Int): SkyScene {
+    private fun rain(w: Float, h: Float, budget: Float, count: Int): SkyScene {
         val r = Random(7)
-        val b = draw(w, h, 1.5f, budget = 260_000f) {
+        val b = draw(w, h, 1.5f, budget) {
             repeat((count * h / 200f).toInt()) {
                 val x = r.nextFloat() * (w + 20f)
                 val y = r.nextFloat() * h
@@ -90,9 +95,9 @@ object SkyRender {
         return SkyScene(SkyMove.RAIN, listOf(b, b))
     }
 
-    private fun snow(w: Float, h: Float): SkyScene {
+    private fun snow(w: Float, h: Float, budget: Float): SkyScene {
         val r = Random(11)
-        val b = draw(w, h, 1.5f, budget = 260_000f) {
+        val b = draw(w, h, 1.5f, budget) {
             repeat((44 * h / 200f).toInt()) {
                 val x = r.nextFloat() * w
                 val y = r.nextFloat() * h
@@ -109,9 +114,9 @@ object SkyRender {
     }
 
     /** The same stars in three moods; melting from one to the next makes each twinkle in its own time. */
-    private fun stars(w: Float, h: Float): SkyScene = SkyScene(SkyMove.BLEND, List(3) { frame ->
+    private fun stars(w: Float, h: Float, budget: Float): SkyScene = SkyScene(SkyMove.BLEND, List(3) { frame ->
         val r = Random(23)
-        draw(w, h, 1.8f) {
+        draw(w, h, 1.8f, budget) {
             repeat((58 * h / 200f).toInt()) { i ->
                 val x = r.nextFloat() * w
                 val y = r.nextFloat().pow(1.5f) * h
@@ -134,8 +139,8 @@ object SkyRender {
     })
 
     /** Soft light and broad rays from where the weather glyph stands. */
-    private fun sun(w: Float, h: Float, sx: Float, sy: Float): SkyScene = SkyScene(SkyMove.BLEND, List(3) { frame ->
-        draw(w, h, 0.6f) {
+    private fun sun(w: Float, h: Float, budget: Float, sx: Float, sy: Float): SkyScene = SkyScene(SkyMove.BLEND, List(3) { frame ->
+        draw(w, h, 0.6f, budget) {
             val reach = w * 0.82f
             drawPaint(Paint().apply {
                 shader = RadialGradient(sx, sy, reach * 0.62f, intArrayOf(Ink.a(0xFFFFE2A6.toInt(), 0.34f), Ink.a(0xFFFFD98F.toInt(), 0.10f), 0x00FFD98F), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
@@ -157,9 +162,9 @@ object SkyRender {
         }
     })
 
-    private fun clouds(w: Float, h: Float): SkyScene {
+    private fun clouds(w: Float, h: Float, budget: Float): SkyScene {
         val r = Random(5)
-        val b = draw(w, h, 0.4f) {
+        val b = draw(w, h, 0.4f, budget) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL) }
             repeat(5) { i ->
                 val cx = w * (i + r.nextFloat() * 0.7f) / 5f
@@ -179,9 +184,9 @@ object SkyRender {
      * Curtains of light: a wavering lower edge, bright just above it and fading upwards from green through teal to
      * violet, with fine vertical folds. Three moments of the same curtain, which melt into one another.
      */
-    private fun aurora(w: Float, h: Float): SkyScene = SkyScene(SkyMove.BLEND, List(3) { frame ->
-        val nx = 220
-        val ny = (nx * h / w).toInt().coerceIn(60, 330)
+    private fun aurora(w: Float, h: Float, budget: Float): SkyScene = SkyScene(SkyMove.BLEND, List(3) { frame ->
+        val nx = min(220, sqrt(budget * w / h).toInt())
+        val ny = (nx * h / w).toInt().coerceIn(40, 330)
         val px = IntArray(nx * ny)
         val t = frame * 0.9
         for (x in 0 until nx) {
