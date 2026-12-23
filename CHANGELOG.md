@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (2026-12-23)
+- **Nightshore live wallpapers**: open **Settings → Wallpaper → Browse**, tap one to download it, and set it. New ones appear without an app update. They come from [nightshore-wallpapers](https://github.com/MahmoudUwk/nightshore-wallpapers), are free to use (CC0) and are made with AI (Google Veo). Each download is checked against its published checksum.
+- **Optional update check**: the app asks once whether it may look on GitHub for a new version. If you say yes, it looks at most once a day when you open the app and shows a card with a link. It never downloads or installs anything by itself. Change it any time in **Settings → About**.
+
 ## 0.1.9 (2026-12-23)
 - New **Matches** widget: football fixtures and live scores. One row shows the next big match, two rows the big games, and taller sizes add more of today and the coming days. Each team appears once, on its nearest match.
 - Tap it for the full list: yesterday to a week ahead, grouped by competition, with scorers, kick-off time and ground.

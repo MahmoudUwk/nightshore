@@ -112,9 +112,12 @@ import io.nightshore.widgets.data.Place
 import io.nightshore.widgets.data.Prefs
 import io.nightshore.widgets.data.Style
 import io.nightshore.widgets.data.TimeFmt
+import io.nightshore.widgets.data.Updates
 import io.nightshore.widgets.data.WeatherRepo
 import io.nightshore.widgets.render.Ink
 import io.nightshore.widgets.wallpaper.CustomVideoWallpaper
+import io.nightshore.widgets.wallpaper.GalleryItem
+import io.nightshore.widgets.wallpaper.WallpaperGallery
 import io.nightshore.widgets.wallpaper.WallpaperHelper
 import io.nightshore.widgets.widget.AgendaReceiver
 import io.nightshore.widgets.widget.ClockReceiver
@@ -338,6 +341,7 @@ private fun NightshoreAppScreen(openLocationToken: Int) {
         }
     }
     LifecycleResumeEffect(Unit) { rev++; onPauseOrDispose { } }
+    LaunchedEffect(Unit) { Updates.check(ctx); rev++ }
 
     zonePicker?.let { target ->
         TimeZonePickerDialog(
@@ -401,6 +405,12 @@ private fun NightshoreAppScreen(openLocationToken: Int) {
         ) {
             Spacer(Modifier.height(6.dp))
             Text("Nightshore", color = Ui.text, fontSize = 30.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
+
+            UpdateCard(rev) { on ->
+                Updates.setEnabled(ctx, on)
+                rev++
+                if (on) scope.launch { Updates.check(ctx); rev++ }
+            }
 
             AnimatedContent(
                 targetState = tab,
@@ -782,6 +792,11 @@ private fun SettingsTab(
             }
         }
         if (refreshState.isNotEmpty()) Text(refreshState, color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter)
+        if (Updates.available) ToggleRow("Check for updates", "Asks GitHub once a day when you open the app.", remember(rev) { Updates.enabled(ctx) == true }) { on ->
+            Updates.setEnabled(ctx, on)
+            scope.launch { Updates.check(ctx); onRev() }
+            onRev()
+        }
         SubtleAction("Source code on GitHub") {
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MahmoudUwk/nightshore"))) }
         }
@@ -984,6 +999,8 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     var targetIdx by remember { mutableIntStateOf(2) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var galleryNote by remember { mutableStateOf("") }
     val hasVideo = remember(rev) { WallpaperHelper.hasVideo(ctx) }
     val summary = remember(rev) { prefs.sp.getString("wp_summary", "") ?: "" }
     val activeLive = remember(rev) { WallpaperManager.getInstance(ctx).wallpaperInfo?.packageName == ctx.packageName }
@@ -1033,6 +1050,26 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     }
 
     Card("Wallpaper") {
+        Label("Nightshore live wallpapers")
+        Gallery(busy, downloading, galleryNote) { item ->
+            busy = true
+            galleryNote = ""
+            downloading = item.id to 0
+            scope.launch {
+                val res = WallpaperGallery.download(ctx, item) { p -> downloading = item.id to (p * 100).toInt() }
+                busy = false
+                downloading = null
+                res.fold(
+                    onSuccess = {
+                        onChanged()
+                        openLivePicker()
+                    },
+                    onFailure = { galleryNote = it.message?.takeIf { m -> m.startsWith("The download") } ?: "Couldn\u2019t download it. Check your connection and try again." },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(2.dp))
         Label("Image")
         Segmented(listOf("Home", "Lock", "Both"), targetIdx) { targetIdx = it }
         SecondaryPill("Choose image") {
@@ -1067,6 +1104,75 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
             }
         }
         if (status.isNotEmpty()) Text(status, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
+    }
+}
+
+/** Free wallpapers to download. The list is only asked for once this is opened. */
+@Composable
+private fun Gallery(busy: Boolean, downloading: Pair<String, Int>?, note: String, onPick: (GalleryItem) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var items by remember { mutableStateOf<List<GalleryItem>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    if (!open) {
+        SecondaryPill("Browse") { open = true }
+        return
+    }
+    LaunchedEffect(failed) { if (items == null && !failed) WallpaperGallery.list().fold({ items = it }, { failed = true }) }
+    val list = items
+    when {
+        failed -> {
+            Text("Couldn\u2019t load the wallpapers.", color = Ui.cream, fontSize = 12.5.sp, fontFamily = Ui.inter)
+            SecondaryPill("Try again") { failed = false }
+        }
+        list == null -> Text("Loading\u2026", color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
+        list.isEmpty() -> Text("Nothing here yet.", color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter)
+        else -> {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                list.forEach { item ->
+                    val picture by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, item.id) { value = WallpaperGallery.preview(item)?.asImageBitmap() }
+                    Column(
+                        Modifier
+                            .width(132.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(enabled = !busy, role = Role.Button, onClickLabel = "Download and set") { onPick(item) },
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(234.dp).clip(RoundedCornerShape(18.dp)).background(Ui.surface)) {
+                            picture?.let {
+                                Image(it, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        Text(item.title, color = Ui.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+                        Text(
+                            if (downloading?.first == item.id) "Downloading ${downloading.second}%" else "Download \u00B7 ${"%.1f".format(item.bytes / 1_000_000f)} MB", color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+                        )
+                    }
+                }
+            }
+            if (note.isNotEmpty()) Text(note, color = Ui.cream, fontSize = 12.5.sp, fontFamily = Ui.inter)
+            Text("Made with AI (Google Veo). Free to use and share. Replaces your saved video.", color = Ui.text2, fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = Ui.inter)
+        }
+    }
+}
+
+/** Asks once whether to look for new versions, and afterwards appears only when there is one. */
+@Composable
+private fun UpdateCard(rev: Int, onAnswer: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    if (!Updates.available) return
+    val newer = remember(rev) { Updates.newer(ctx) }
+    if (newer != null) Card("Nightshore $newer is out") {
+        Text("See what\u2019s new and download it from GitHub.", color = Ui.text2, fontSize = 13.sp, fontFamily = Ui.inter)
+        PrimaryPill("Open the download page") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.PAGE))) } }
+    } else if (remember(rev) { Updates.enabled(ctx) } == null) Card("Check for new versions?") {
+        Text(
+            "Nightshore can ask GitHub once a day, when you open the app, and tell you here. It never downloads or installs anything by itself.",
+            color = Ui.text2, fontSize = 13.sp, lineHeight = 18.sp, fontFamily = Ui.inter,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { SecondaryPill("No thanks") { onAnswer(false) } }
+            Box(Modifier.weight(1f)) { SecondaryPill("Yes") { onAnswer(true) } }
+        }
     }
 }
 

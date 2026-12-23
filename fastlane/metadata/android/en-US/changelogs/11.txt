@@ -1,0 +1,3 @@
+- Free Nightshore live wallpapers: Settings > Wallpaper > Browse.
+- New Matches widget: football fixtures and live scores, with the biggest games first.
+- Optional update check, off unless you turn it on.

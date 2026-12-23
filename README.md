@@ -15,13 +15,13 @@ Lightweight, standalone Android home-screen widgets with dynamic Material You co
 ## Install
 
 1. Open the **[latest release](https://github.com/MahmoudUwk/nightshore/releases/latest)** on your phone, tap the **`.apk`**, and install *(allow unknown apps if prompted)*.
-2. Optional auto-updates: add `https://github.com/MahmoudUwk/nightshore` in [Obtainium](https://obtainium.imranr.dev/).
+2. Say yes to **Check for new versions?** in the app to be told when there is one. Or, for automatic updates, add `https://github.com/MahmoudUwk/nightshore` in [Obtainium](https://obtainium.imranr.dev/).
 
 ## Privacy & Permissions
 
 - **No telemetry, no AI, no ads, no accounts, no payments.**
 - **Standalone:** no other app required. The **Briefing** widget is just a reader for HuggingNews' Atom feed (fetched only when placed).
-- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), ESPN & FIFA (Matches only, for fixtures, scores and team badges), and Android's `Geocoder` (only if auto-location is enabled).
+- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), ESPN & FIFA (Matches only, for fixtures, scores and team badges), GitHub (only if you open the wallpaper gallery or turn on the update check), and Android's `Geocoder` (only if auto-location is enabled).
 - **Optional permissions:** **Location** (auto-location for Weather) and **Calendar** (Agenda & Dashboard). Custom wallpapers use Android's Photo Picker with zero storage permissions.
 
 ## Widgets
@@ -60,6 +60,7 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 | :---: | :---: |
 | <img src="screenshots/agenda.png" alt="Agenda" width="100%" /> | <img src="screenshots/dashboard.png" alt="Dashboard" width="100%" /> |
 
+- **Live wallpapers** (**Settings → Wallpaper → Browse**): free looping wallpapers from [nightshore-wallpapers](https://github.com/MahmoudUwk/nightshore-wallpapers), downloaded only when you tap one.
 - **Custom Wallpaper** (in Settings): pick any image (`Home` / `Lock` / `Both`, ≤25 MB) or video (≤100 MB, ≤60 s). Audio is stripped losslessly on import; playback stops when hidden and pauses in Battery Saver. *(Measured on Pixel 10a at 720p/24 fps: 0% CPU hidden/Battery Saver, ~0.5% total CPU playing, 0 audio tracks.)*
 
 ## Setup
@@ -74,6 +75,7 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 - Requires JDK 17+ and Android SDK (platform 37.2 / minSdk 31).
 - `./gradlew :widgets:assembleDebug` / `./gradlew :widgets:assembleRelease` (builds unsigned without signing config).
 - Optional signing: `NIGHTSHORE_STORE_FILE`, `NIGHTSHORE_STORE_PASSWORD`, `NIGHTSHORE_KEY_ALIAS`, `NIGHTSHORE_KEY_PASSWORD` env vars or gitignored `keystore.properties`.
+- `-Pnightshore.updateCheck=false` leaves out the update check, for stores that deliver updates themselves.
 - F-Droid-friendly: `GPL-3.0-or-later`, Fastlane metadata in `fastlane/metadata/android/en-US/`, `dependenciesInfo` disabled, OFL licenses in `LICENSES/`.
 
 </details>

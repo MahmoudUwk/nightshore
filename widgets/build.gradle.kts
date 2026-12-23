@@ -27,10 +27,15 @@ android {
         applicationId = "io.nightshore.widgets"
         minSdk = 31
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 11
+        versionName = "0.2.0"
+        // Stores that deliver updates themselves (F-Droid) build with -Pnightshore.updateCheck=false.
+        buildConfigField("boolean", "UPDATE_CHECK", (providers.gradleProperty("nightshore.updateCheck").orNull != "false").toString())
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     dependenciesInfo {
         // Keep APKs free of Google's encrypted DependencyInfoBlock (required for clean F-Droid builds).
         includeInApk = false
