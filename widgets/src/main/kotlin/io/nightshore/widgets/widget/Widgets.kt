@@ -81,6 +81,7 @@ import io.nightshore.widgets.data.Prefs
 import io.nightshore.widgets.data.PulseRepo
 import io.nightshore.widgets.data.Style
 import io.nightshore.widgets.data.TAG
+import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TimeFmt
 import io.nightshore.widgets.data.WeatherRepo
 import io.nightshore.widgets.render.Act
@@ -129,10 +130,11 @@ object Renderer {
             Kind.NEWS -> NewsRender.render(ctx, w, h, style, NewsRepo.load(ctx), NewsRepo.fetchedAt(ctx), Refresher.busy, now, static)
             Kind.PULSE -> PulseRender.render(ctx, w, h, style, PulseRepo.sample(ctx, recordHistory = !static))
             Kind.MATCHES -> {
-                val stored = MatchRepo.load(ctx)
+                val taste = Taste.load(ctx)
+                val stored = MatchRepo.load(ctx, taste)
                 // The in-app preview has something to show before the widget is placed, without fetching anything.
-                if (static && stored.isEmpty()) MatchRender.render(ctx, w, h, style, MatchDemo.matches(now), now, false, now)
-                else MatchRender.render(ctx, w, h, style, stored, MatchRepo.fetchedAt(ctx), Refresher.busy, now)
+                if (static && stored.isEmpty()) MatchRender.render(ctx, w, h, style, MatchDemo.matches(now), taste, now, false, now)
+                else MatchRender.render(ctx, w, h, style, stored, taste, MatchRepo.fetchedAt(ctx), Refresher.busy, now)
             }
         }
     }
@@ -149,6 +151,7 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.Flip -> actionRunCallback<FlipCallback>()
     Act.Pulse -> actionStartActivity(PulseActivity.intent(ctx))
     Act.PulseToggleLive -> actionRunCallback<PulseToggleLiveCallback>()
+    Act.ToggleVip -> actionRunCallback<VipCallback>()
     Act.Matches -> actionStartActivity(MatchesActivity.intent(ctx))
     is Act.OpenStory -> actionStartActivity(NewsActivity.intent(ctx, act.link.ifEmpty { null }))
     is Act.OpenEvent -> actionStartActivity(LinkActivity.intent(ctx, "event/${act.id}/${act.begin}/${act.end}/${act.calendarId}"))
@@ -484,6 +487,15 @@ class PulseToggleLiveCallback : ActionCallback {
     }
 }
 
+/** The VIP switch: only the world's biggest games, or favourites and niche competitions too. */
+class VipCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val app = context.applicationContext
+        Taste.setVip(app, !Taste.load(app).vip)
+        Refresher.matchesChanged(app, refetch = false)
+    }
+}
+
 /** Tapping a compact forecast row flips it between the 5-day and the hourly view. */
 class FlipCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -603,7 +615,18 @@ object Refresher {
         val mgr = GlanceAppWidgetManager(ctx)
         val style = Prefs(ctx).style(Kind.MATCHES)
         val tallest = mgr.getGlanceIds(MatchesWidget::class.java).flatMap { mgr.getAppWidgetSizes(it) }.maxOfOrNull { it.height.value } ?: return emptyList()
-        return MatchPick.pick(MatchRepo.load(ctx), System.currentTimeMillis(), TimeFmt.displayZone(ctx), MatchRender.capacity(tallest, style))
+        return MatchPick.pick(MatchRepo.load(ctx), Taste.load(ctx), System.currentTimeMillis(), TimeFmt.displayZone(ctx), MatchRender.capacity(tallest, style))
+    }
+
+    /** After VIP, a favourite or a competition changed: redraw at once from what is stored, then fill any gaps. */
+    suspend fun matchesChanged(ctx: Context, refetch: Boolean) {
+        redrawMatches(ctx)
+        if (refetch) {
+            MatchRepo.invalidate(ctx)
+            runCatching { MatchRepo.refresh(ctx, force = false) }.onFailure { Log.w(TAG, "Match fetch failed: $it") }
+        }
+        if (Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) }) || refetch) redrawMatches(ctx)
+        if (GlanceAppWidgetManager(ctx).getGlanceIds(MatchesWidget::class.java).isNotEmpty()) scheduleMatchTick(ctx, fromTick = false)
     }
 
     /** One step of the live loop. With the screen off nobody is looking, so nothing is fetched. */

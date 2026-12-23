@@ -69,6 +69,7 @@ import io.nightshore.widgets.data.Match
 import io.nightshore.widgets.data.MatchRepo
 import io.nightshore.widgets.data.MatchState
 import io.nightshore.widgets.data.Side
+import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TimeFmt
 import io.nightshore.widgets.render.MatchRender
 import io.nightshore.widgets.widget.Refresher
@@ -94,9 +95,9 @@ class MatchesActivity : ComponentActivity() {
 
 private class Section(val title: String, val matches: List<Match>, val mixed: Boolean)
 
-private fun sectionsOf(day: List<Match>): List<Section> {
-    val (best, rest) = day.partition { it.best }
-    return listOfNotNull(if (best.isEmpty()) null else Section("Big games", best, mixed = true)) +
+private fun sectionsOf(day: List<Match>, taste: Taste): List<Section> {
+    val (best, rest) = day.partition { taste.best(it) }
+    return listOfNotNull(if (best.isEmpty()) null else Section(if (best.any { taste.favourite(it) }) "Your teams and big games" else "Big games", best, mixed = true)) +
         rest.groupBy { it.comp }.toList().sortedBy { Football.order(it.first) }.map { (c, m) -> Section(c.name, m, mixed = false) }
 }
 
@@ -107,7 +108,8 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
     val owner = LocalLifecycleOwner.current
     val fmt = remember { TimeFmt(ctx, TimeFmt.displayZone(ctx)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var all by remember { mutableStateOf(MatchRepo.load(ctx)) }
+    var taste by remember { mutableStateOf(Taste.load(ctx)) }
+    var all by remember { mutableStateOf(MatchRepo.load(ctx, taste)) }
     var fetchedAt by remember { mutableLongStateOf(MatchRepo.fetchedAt(ctx)) }
     var refreshing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -119,8 +121,9 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
     suspend fun refresh(force: Boolean) {
         if (refreshing) return
         refreshing = true
+        taste = Taste.load(ctx) // teams may have been changed in the app since
         failed = runCatching { MatchRepo.refresh(ctx, force) }.isFailure
-        all = MatchRepo.load(ctx)
+        all = MatchRepo.load(ctx, taste)
         fetchedAt = MatchRepo.fetchedAt(ctx)
         now = System.currentTimeMillis()
         refreshing = false
@@ -136,7 +139,7 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
                 val running = all.filter { it.running(now) }
                 if (running.isNotEmpty() && !refreshing) {
                     MatchRepo.refreshLive(ctx, running)
-                    all = MatchRepo.load(ctx)
+                    all = MatchRepo.load(ctx, taste)
                     fetchedAt = MatchRepo.fetchedAt(ctx)
                     Refresher.redrawMatches(ctx)
                 }
@@ -145,7 +148,7 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
     }
 
     val shown = remember(all, day) { all.filter { fmt.date(it.at) == day } }
-    val sections = remember(shown) { sectionsOf(shown) }
+    val sections = remember(shown, taste) { sectionsOf(shown, taste) }
     LaunchedEffect(shown) { if (Badges.ensure(ctx, shown.flatMap { listOf(it.home, it.away) })) badgeRev++ }
     val list = rememberLazyListState()
     LaunchedEffect(day) { list.scrollToItem(0) }
@@ -179,6 +182,15 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
                         color = if (failed) Ui.cream else Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter,
                     )
                 }
+                if (taste.vipMatters) {
+                    Chip("VIP", selected = taste.vip) {
+                        Taste.setVip(ctx, !taste.vip)
+                        taste = Taste.load(ctx)
+                        all = MatchRepo.load(ctx, taste)
+                        Refresher.scope.launch { Refresher.matchesChanged(ctx.applicationContext, refetch = false) }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
                 RefreshButton(refreshing, onClick = { scope.launch { refresh(force = true) } })
             }
             LazyRow(
@@ -192,9 +204,13 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                 if (sections.isEmpty()) item {
                     Text(
-                        if (refreshing && all.isEmpty()) "Loading matches\u2026" else "No matches from your competitions on this day.",
+                        when {
+                            refreshing && all.isEmpty() -> "Loading matches\u2026"
+                            taste.vip -> "No big games on this day. VIP is hiding your favourites and local competitions."
+                            else -> "No matches from your teams and competitions on this day."
+                        },
                         color = Ui.text2, fontSize = 14.sp, fontFamily = Ui.inter, textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp, start = 24.dp, end = 24.dp),
                     )
                 }
                 for (s in sections) {
@@ -208,7 +224,13 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
                         MatchCard(m, s.mixed, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev, open = open == m.id) { open = if (open == m.id) null else m.id }
                     }
                 }
-                item { Spacer(Modifier.height(28.dp)) }
+                item(key = "choose") {
+                    Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
+                        SubtleAction("Choose teams and competitions") {
+                            ctx.startActivity(Intent(ctx, MainActivity::class.java).setData(Uri.parse("nightshore://settings?focus=matches")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                }
             }
         }
     }

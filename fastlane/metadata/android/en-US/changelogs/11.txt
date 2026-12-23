@@ -1,3 +1,3 @@
+- New Matches widget: live football scores for your favourite teams and the biggest games. Choose teams and competitions, or switch on VIP for the big ones only.
 - Free Nightshore live wallpapers: Settings > Wallpaper > Browse.
-- New Matches widget: football fixtures and live scores, with the biggest games first.
 - Optional update check, off unless you turn it on.

@@ -1,3 +1,0 @@
-- New Matches widget: football fixtures and live scores, with the biggest games first.
-- Make it taller for more matches, or tap it for the full week with scorers.
-- Data from ESPN and FIFA public feeds, only while the widget is in use.

@@ -32,10 +32,24 @@ enum class MatchState { PRE, LIVE, POST, OFF }
 enum class CompKind { LEAGUE, CUP, SUPER_CUP, CONTINENTAL, NATIONS, FRIENDLY }
 
 /**
+ * Competitions as people choose them in the app. The [niche] ones matter a lot to some and not at all to others:
+ * they are off until chosen, and VIP hides them.
+ */
+enum class Group(val label: String, val niche: Boolean = false) {
+    WORLD("World Cup"), NATIONS("Euro, Copa Am\u00E9rica & Nations League"), QUALIFIERS("World Cup & Euro qualifying"),
+    CHAMPIONS("Champions League"), EUROPA("Europa & Conference League"), CLUB_WORLD("Club World Cup"),
+    ENGLAND("Premier League & cups"), SPAIN("LaLiga & cups"), ITALY("Serie A & cups"), GERMANY("Bundesliga & cups"), FRANCE("Ligue 1 & cups"),
+    FRIENDLIES("Friendlies between big teams"),
+    AFCON("Africa Cup of Nations", niche = true), CAF("CAF club cups", niche = true),
+    EGYPT("Egyptian League", niche = true), TURKEY("S\u00FCper Lig & cups", niche = true),
+    SAUDI("Saudi Pro League", niche = true), MLS("MLS", niche = true),
+}
+
+/**
  * A competition worth showing. [slug] is ESPN's name for it, or "" for the few that only FIFA's feed carries, and
  * [lateFrom] the round from which every match counts as a big one (see [Match.round]); [NEVER] leaves that to who is playing.
  */
-class Comp(val id: String, val slug: String, val name: String, val kind: CompKind, val lateFrom: Int = NEVER) {
+class Comp(val id: String, val slug: String, val name: String, val group: Group, val kind: CompKind, val lateFrom: Int = NEVER) {
     companion object { const val NEVER = 9 }
 }
 
@@ -62,12 +76,6 @@ class Match(
         }
     }
 
-    val followed: Boolean get() = home.id in Football.FOLLOWED || away.id in Football.FOLLOWED
-
-    /** A match for the small widget: a followed team, a big name against another, a derby, or a late round. */
-    val best: Boolean
-        get() = followed || (comp.kind != CompKind.FRIENDLY && Football.bigTie(home.id, away.id)) || round >= comp.lateFrom
-
     /** Started and, as far as anyone has said, not over. */
     fun running(now: Long): Boolean =
         state == MatchState.LIVE || (state == MatchState.PRE && timeKnown && now >= at && now - at < MAX_LENGTH)
@@ -86,11 +94,7 @@ class Match(
 /** What counts as important. Team ids are ESPN's; clubs and national teams share one id space. */
 object Football {
     const val ZAMALEK = "8392"
-    const val AHLY = "10207"
-    /** Mohamed Salah's club since August 2026. */
-    const val TRABZONSPOR = "997"
-    const val EGYPT = "2620"
-    val FOLLOWED = setOf(ZAMALEK, AHLY, TRABZONSPOR, EGYPT)
+    const val PYRAMIDS = "20220"
 
     private val BIG_CLUBS = setOf(
         "359", "363", "364", "382", "360", "367",       // Arsenal, Chelsea, Liverpool, Man City, Man United, Tottenham
@@ -116,71 +120,122 @@ object Football {
     fun bigTie(a: String, b: String): Boolean =
         (a in BIG_CLUBS && b in BIG_CLUBS) || (a in BIG_NATIONS && b in BIG_NATIONS) || setOf(a, b) in DERBIES
 
-    fun big(id: String) = id in FOLLOWED || id in BIG_CLUBS || id in BIG_NATIONS
+    fun big(id: String) = id in BIG_CLUBS || id in BIG_NATIONS
 
-    private const val EGYPT_LEAGUE = "2000000054"
-    private const val EGYPT_SUPER_CUP = "eouu80nhnzhj89311896c5j9x"
-    private const val TURKISH_LEAGUE = "3946"
+    const val EGYPT_LEAGUE = "2000000054"
 
     /** Every competition shown, in the order the full list groups them. */
     val COMPS: List<Comp> = listOf(
-        Comp("606", "fifa.world", "World Cup", CompKind.NATIONS, 1),
-        Comp("3908", "caf.nations", "Africa Cup of Nations", CompKind.NATIONS, 1),
-        Comp("781", "uefa.euro", "Euro", CompKind.NATIONS, 1),
-        Comp("780", "conmebol.america", "Copa Am\u00E9rica", CompKind.NATIONS, 2),
-        Comp("775", "uefa.champions", "Champions League", CompKind.CONTINENTAL, 2),
-        Comp("2391", "caf.champions", "CAF Champions League", CompKind.CONTINENTAL, 2),
-        Comp("18000", "caf.confed", "CAF Confederation Cup", CompKind.CONTINENTAL, 3),
-        Comp("22dnvpi8qeluhs1f7y9l07a2x", "", "CAF Super Cup", CompKind.SUPER_CUP, 0),
-        Comp(EGYPT_LEAGUE, "", "Egyptian League", CompKind.LEAGUE),
-        Comp(EGYPT_SUPER_CUP, "", "Egyptian Super Cup", CompKind.SUPER_CUP),
-        Comp("5501", "fifa.cwc", "Club World Cup", CompKind.CONTINENTAL, 2),
-        Comp("22902", "fifa.intercontinental_cup", "Intercontinental Cup", CompKind.CONTINENTAL, 4),
-        Comp("5462", "uefa.super_cup", "UEFA Super Cup", CompKind.SUPER_CUP, 0),
-        Comp("2395", "uefa.nations", "Nations League", CompKind.NATIONS, 3),
-        Comp("700", "eng.1", "Premier League", CompKind.LEAGUE),
-        Comp("740", "esp.1", "LaLiga", CompKind.LEAGUE),
-        Comp("730", "ita.1", "Serie A", CompKind.LEAGUE),
-        Comp("720", "ger.1", "Bundesliga", CompKind.LEAGUE),
-        Comp("710", "fra.1", "Ligue 1", CompKind.LEAGUE),
-        Comp(TURKISH_LEAGUE, "tur.1", "S\u00FCper Lig", CompKind.LEAGUE),
-        Comp("776", "uefa.europa", "Europa League", CompKind.CONTINENTAL, 3),
-        Comp("20296", "uefa.europa.conf", "Conference League", CompKind.CONTINENTAL, 4),
-        Comp("7af85xa75vozt2l4hzi6ryts7", "", "Turkish Cup", CompKind.CUP, 4),
-        Comp("76zmom26b12lbgotigwc9yijg", "", "Turkish Super Cup", CompKind.SUPER_CUP),
-        Comp("3918", "eng.fa", "FA Cup", CompKind.CUP, 4),
-        Comp("3920", "eng.league_cup", "Carabao Cup", CompKind.CUP, 4),
-        Comp("3951", "esp.copa_del_rey", "Copa del Rey", CompKind.CUP, 4),
-        Comp("3956", "ita.coppa_italia", "Coppa Italia", CompKind.CUP, 4),
-        Comp("3954", "ger.dfb_pokal", "DFB-Pokal", CompKind.CUP, 4),
-        Comp("3952", "fra.coupe_de_france", "Coupe de France", CompKind.CUP, 4),
-        Comp("5329", "eng.charity", "Community Shield", CompKind.SUPER_CUP),
-        Comp("8102", "esp.super_cup", "Supercopa", CompKind.SUPER_CUP),
-        Comp("8103", "ita.super_cup", "Supercoppa", CompKind.SUPER_CUP),
-        Comp("8101", "ger.super_cup", "German Supercup", CompKind.SUPER_CUP),
-        Comp("8357", "fra.super_cup", "Troph\u00E9e des Champions", CompKind.SUPER_CUP),
-        Comp("790", "fifa.worldq.caf", "World Cup qualifying", CompKind.NATIONS),
-        Comp("786", "fifa.worldq.uefa", "World Cup qualifying", CompKind.NATIONS),
-        Comp("8315", "caf.nations_qual", "AFCON qualifying", CompKind.NATIONS),
-        Comp("3947", "uefa.euroq", "Euro qualifying", CompKind.NATIONS),
-        Comp("3922", "fifa.friendly", "International friendly", CompKind.FRIENDLY),
-        Comp("19834", "club.friendly", "Club friendly", CompKind.FRIENDLY),
+        Comp("606", "fifa.world", "World Cup", Group.WORLD, CompKind.NATIONS, 1),
+        Comp("3908", "caf.nations", "Africa Cup of Nations", Group.AFCON, CompKind.NATIONS, 1),
+        Comp("781", "uefa.euro", "Euro", Group.NATIONS, CompKind.NATIONS, 1),
+        Comp("780", "conmebol.america", "Copa Am\u00E9rica", Group.NATIONS, CompKind.NATIONS, 2),
+        Comp("775", "uefa.champions", "Champions League", Group.CHAMPIONS, CompKind.CONTINENTAL, 2),
+        Comp("2391", "caf.champions", "CAF Champions League", Group.CAF, CompKind.CONTINENTAL, 2),
+        Comp("18000", "caf.confed", "CAF Confederation Cup", Group.CAF, CompKind.CONTINENTAL, 3),
+        Comp("22dnvpi8qeluhs1f7y9l07a2x", "", "CAF Super Cup", Group.CAF, CompKind.SUPER_CUP, 0),
+        Comp(EGYPT_LEAGUE, "", "Egyptian League", Group.EGYPT, CompKind.LEAGUE),
+        Comp("eouu80nhnzhj89311896c5j9x", "", "Egyptian Super Cup", Group.EGYPT, CompKind.SUPER_CUP),
+        Comp("5501", "fifa.cwc", "Club World Cup", Group.CLUB_WORLD, CompKind.CONTINENTAL, 2),
+        Comp("22902", "fifa.intercontinental_cup", "Intercontinental Cup", Group.CLUB_WORLD, CompKind.CONTINENTAL, 4),
+        Comp("5462", "uefa.super_cup", "UEFA Super Cup", Group.CHAMPIONS, CompKind.SUPER_CUP, 0),
+        Comp("2395", "uefa.nations", "Nations League", Group.NATIONS, CompKind.NATIONS, 3),
+        Comp("700", "eng.1", "Premier League", Group.ENGLAND, CompKind.LEAGUE),
+        Comp("740", "esp.1", "LaLiga", Group.SPAIN, CompKind.LEAGUE),
+        Comp("730", "ita.1", "Serie A", Group.ITALY, CompKind.LEAGUE),
+        Comp("720", "ger.1", "Bundesliga", Group.GERMANY, CompKind.LEAGUE),
+        Comp("710", "fra.1", "Ligue 1", Group.FRANCE, CompKind.LEAGUE),
+        Comp("3946", "tur.1", "S\u00FCper Lig", Group.TURKEY, CompKind.LEAGUE),
+        Comp("21231", "ksa.1", "Saudi Pro League", Group.SAUDI, CompKind.LEAGUE),
+        Comp("770", "usa.1", "MLS", Group.MLS, CompKind.LEAGUE),
+        Comp("776", "uefa.europa", "Europa League", Group.EUROPA, CompKind.CONTINENTAL, 3),
+        Comp("20296", "uefa.europa.conf", "Conference League", Group.EUROPA, CompKind.CONTINENTAL, 4),
+        Comp("7af85xa75vozt2l4hzi6ryts7", "", "Turkish Cup", Group.TURKEY, CompKind.CUP, 4),
+        Comp("76zmom26b12lbgotigwc9yijg", "", "Turkish Super Cup", Group.TURKEY, CompKind.SUPER_CUP),
+        Comp("3918", "eng.fa", "FA Cup", Group.ENGLAND, CompKind.CUP, 4),
+        Comp("3920", "eng.league_cup", "Carabao Cup", Group.ENGLAND, CompKind.CUP, 4),
+        Comp("3951", "esp.copa_del_rey", "Copa del Rey", Group.SPAIN, CompKind.CUP, 4),
+        Comp("3956", "ita.coppa_italia", "Coppa Italia", Group.ITALY, CompKind.CUP, 4),
+        Comp("3954", "ger.dfb_pokal", "DFB-Pokal", Group.GERMANY, CompKind.CUP, 4),
+        Comp("3952", "fra.coupe_de_france", "Coupe de France", Group.FRANCE, CompKind.CUP, 4),
+        Comp("5329", "eng.charity", "Community Shield", Group.ENGLAND, CompKind.SUPER_CUP),
+        Comp("8102", "esp.super_cup", "Supercopa", Group.SPAIN, CompKind.SUPER_CUP),
+        Comp("8103", "ita.super_cup", "Supercoppa", Group.ITALY, CompKind.SUPER_CUP),
+        Comp("8101", "ger.super_cup", "German Supercup", Group.GERMANY, CompKind.SUPER_CUP),
+        Comp("8357", "fra.super_cup", "Troph\u00E9e des Champions", Group.FRANCE, CompKind.SUPER_CUP),
+        Comp("790", "fifa.worldq.caf", "World Cup qualifying", Group.QUALIFIERS, CompKind.NATIONS),
+        Comp("786", "fifa.worldq.uefa", "World Cup qualifying", Group.QUALIFIERS, CompKind.NATIONS),
+        Comp("8315", "caf.nations_qual", "AFCON qualifying", Group.AFCON, CompKind.NATIONS),
+        Comp("3947", "uefa.euroq", "Euro qualifying", Group.QUALIFIERS, CompKind.NATIONS),
+        Comp("3922", "fifa.friendly", "International friendly", Group.FRIENDLIES, CompKind.FRIENDLY),
+        Comp("19834", "club.friendly", "Club friendly", Group.FRIENDLIES, CompKind.FRIENDLY),
     )
     private val BY_ID = COMPS.associateBy { it.id }
     private val ORDER = COMPS.withIndex().associate { (i, c) -> c.id to i }
 
     fun comp(id: String): Comp? = BY_ID[id]
     fun order(c: Comp): Int = ORDER[c.id] ?: ORDER.size
+}
 
-    /**
-     * Egyptian football is followed for Zamalek and Al Ahly alone, Turkish for Trabzonspor and the derbies. National cups list dozens of minor ties and
-     * friendlies hundreds; only the ones with a known name are kept.
-     */
+/** A favourite team. [group] says where it plays, so its domestic cups are asked for too. */
+class Fav(val id: String, val name: String, val short: String, val logo: String, val group: Group) {
+    fun side() = Side(id, name, short, logo)
+}
+
+/**
+ * What this person wants to see: favourite [teams], which are always included whatever the competition, and the
+ * [groups] switched on. [vip] narrows it to the biggest games in the world, without favourites or niche competitions.
+ */
+class Taste(val teams: List<Fav>, val groups: Set<Group>, val vip: Boolean) {
+    private val ids: Set<String> = if (vip) emptySet() else teams.map { it.id }.toSet()
+    private val on: Set<Group> = if (vip) groups.filter { !it.niche }.toSet() else groups
+
+    /** False when VIP would hide nothing, so there is no point in offering it. */
+    val vipMatters: Boolean get() = teams.isNotEmpty() || groups.any { it.niche }
+
+    fun favourite(m: Match): Boolean = m.home.id in ids || m.away.id in ids
+
+    /** A match for the small widget: a favourite, a big name against another, a derby, or a late round. */
+    fun best(m: Match): Boolean =
+        favourite(m) || (m.comp.kind != CompKind.FRIENDLY && Football.bigTie(m.home.id, m.away.id)) || m.round >= m.comp.lateFrom
+
+    /** National cups list dozens of minor ties and friendlies hundreds; only the ones with a known name are kept. */
     fun keep(m: Match): Boolean = when {
-        m.comp.id == EGYPT_LEAGUE || m.comp.id == EGYPT_SUPER_CUP -> m.followed
-        m.comp.id == TURKISH_LEAGUE || m.comp.kind == CompKind.FRIENDLY -> m.followed || bigTie(m.home.id, m.away.id)
-        m.comp.kind == CompKind.CUP -> big(m.home.id) || big(m.away.id) || bigTie(m.home.id, m.away.id) || m.round >= 3
+        favourite(m) -> true
+        m.comp.group !in on -> false
+        m.comp.kind == CompKind.FRIENDLY -> Football.bigTie(m.home.id, m.away.id)
+        m.comp.kind == CompKind.CUP -> Football.big(m.home.id) || Football.big(m.away.id) || Football.bigTie(m.home.id, m.away.id) || m.round >= 3
         else -> true
+    }
+
+    /** Whether a competition can hold anything for this person, so the ones that cannot are never asked for. */
+    fun wants(c: Comp): Boolean = c.group in groups || teams.any { it.group == c.group || (c.group == Group.CAF && it.group == Group.EGYPT) }
+
+    /** Everything worth storing: VIP is a view on top, so switching it is instant and works offline. */
+    fun unfiltered() = Taste(teams, groups, vip = false)
+
+    companion object {
+        val DEFAULT_GROUPS: Set<Group> = Group.entries.filter { !it.niche }.toSet()
+
+        fun load(ctx: Context): Taste {
+            val sp = Prefs(ctx).sp
+            val teams = runCatching {
+                val a = JSONArray(sp.getString("fav_teams", "[]"))
+                (0 until a.length()).map { i -> a.getJSONArray(i).let { Fav(it.getString(0), it.getString(1), it.getString(2), it.getString(3), Group.valueOf(it.getString(4))) } }
+            }.getOrDefault(emptyList())
+            val groups = sp.getStringSet("match_groups", null)?.mapNotNull { n -> Group.entries.firstOrNull { it.name == n } }?.toSet() ?: DEFAULT_GROUPS
+            return Taste(teams, groups, sp.getBoolean("match_vip", false))
+        }
+
+        fun setVip(ctx: Context, on: Boolean) = Prefs(ctx).sp.edit().putBoolean("match_vip", on).apply()
+
+        fun setTeams(ctx: Context, teams: List<Fav>) {
+            val a = JSONArray()
+            for (t in teams) a.put(JSONArray().put(t.id).put(t.name).put(t.short).put(t.logo).put(t.group.name))
+            Prefs(ctx).sp.edit().putString("fav_teams", a.toString()).apply()
+        }
+
+        fun setGroups(ctx: Context, groups: Set<Group>) = Prefs(ctx).sp.edit().putStringSet("match_groups", groups.map { it.name }.toSet()).apply()
     }
 }
 
@@ -207,13 +262,20 @@ object MatchRepo {
 
     fun fetchedAt(ctx: Context): Long = Prefs(ctx).sp.getLong("matches_at", 0L)
 
-    /** Everything stored, in kick-off order. */
-    fun load(ctx: Context): List<Match> {
+    /** Everything stored that this person wants to see, in kick-off order. */
+    fun load(ctx: Context, taste: Taste = Taste.load(ctx)): List<Match> = stored(ctx).filter { taste.keep(it) }
+
+    private fun stored(ctx: Context): List<Match> {
         cached?.let { return it }
         val files = dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty()
-        return files.flatMap { read(it) }.filter { Football.keep(it) }.distinctBy { it.id }
+        return files.flatMap { read(it) }.distinctBy { it.id }
             .distinctBy { Triple(it.home.short, it.away.short, it.at / (24 * HOUR)) }.sortedWith(compareBy({ it.at }, { Football.order(it.comp) }, { it.id }))
             .also { cached = it }
+    }
+
+    /** After a team or competition was added: what is stored was filtered without it, so every day is due again. */
+    fun invalidate(ctx: Context) {
+        dir(ctx).listFiles().orEmpty().forEach { it.setLastModified(0L) }
     }
 
     /**
@@ -224,6 +286,7 @@ object MatchRepo {
     suspend fun refresh(ctx: Context, force: Boolean) = withContext(Dispatchers.IO) {
         lock.withLock {
             val now = System.currentTimeMillis()
+            val taste = Taste.load(ctx).unfiltered()
             val today = Instant.ofEpochMilli(now).atZone(ESPN_ZONE).toLocalDate()
             dir(ctx).listFiles().orEmpty().forEach { f ->
                 val d = runCatching { LocalDate.parse(f.nameWithoutExtension, DAY) }.getOrNull()
@@ -233,17 +296,17 @@ object MatchRepo {
             val gate = Semaphore(3)
             val results = coroutineScope {
                 due.map { d ->
-                    async { gate.withPermit { runCatching { write(dayFile(ctx, d), espn("$ESPN/all/scoreboard?dates=${d.format(DAY)}&limit=500")) } } }
+                    async { gate.withPermit { runCatching { write(dayFile(ctx, d), espn("$ESPN/all/scoreboard?dates=${d.format(DAY)}&limit=500", taste)) } } }
                 }.awaitAll()
             }
-            val fifa = refreshFifa(ctx, now, force)
+            val fifa = refreshFifa(ctx, taste, now, force)
             val failed = results.mapNotNull { it.exceptionOrNull() }
             failed.firstOrNull()?.let { Log.w(TAG, "ESPN: ${failed.size} of ${due.size} days failed: $it") }
             cached = null
             if (due.isNotEmpty() && failed.size == due.size && !fifa) throw failed.first()
             if (due.isNotEmpty() || fifa) {
                 Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
-                Log.i(TAG, "Matches ok: ${due.size} days, fifa=$fifa, ${load(ctx).size} stored, ${load(ctx).count { it.best }} best")
+                Log.i(TAG, "Matches ok: ${due.size} days, fifa=$fifa, ${load(ctx).size} shown")
             }
         }
     }
@@ -264,11 +327,12 @@ object MatchRepo {
     suspend fun refreshLive(ctx: Context, running: List<Match>) = withContext(Dispatchers.IO) {
         lock.withLock {
             val now = System.currentTimeMillis()
+            val taste = Taste.load(ctx).unfiltered()
             var any = false
             for ((day, matches) in running.filter { it.comp.slug.isNotEmpty() }.groupBy { Instant.ofEpochMilli(it.at).atZone(ESPN_ZONE).toLocalDate() }) {
                 for (slug in matches.map { it.comp.slug }.distinct()) {
                     runCatching {
-                        val fresh = espn("$ESPN/$slug/scoreboard?dates=${day.format(DAY)}&limit=200").associateBy { it.id }
+                        val fresh = espn("$ESPN/$slug/scoreboard?dates=${day.format(DAY)}&limit=200", taste).associateBy { it.id }
                         val f = dayFile(ctx, day)
                         val age = f.lastModified()
                         write(f, read(f).map { fresh[it.id] ?: it })
@@ -280,7 +344,7 @@ object MatchRepo {
             running.map { it.comp }.filter { it.slug.isEmpty() }.distinct().takeIf { it.isNotEmpty() }?.let { comps ->
                 val f = fifaFile(ctx)
                 val age = f.lastModified()
-                if (fetchFifa(ctx, comps, now - 12 * HOUR, now + 12 * HOUR, now)) { any = true; f.setLastModified(age) }
+                if (fetchFifa(ctx, taste, comps, now - 12 * HOUR, now + 12 * HOUR, now)) { any = true; f.setLastModified(age) }
             }
             cached = null
             if (any) Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
@@ -306,14 +370,14 @@ object MatchRepo {
     }
 
     /** A busy Saturday is ~850 KB of JSON for ~40 matches of interest, so it is streamed and skipped, never held. */
-    private fun espn(url: String): List<Match> = get(url) { stream ->
+    private fun espn(url: String, taste: Taste): List<Match> = get(url) { stream ->
         val out = ArrayList<Match>()
         JsonReader(stream.bufferedReader()).use { r ->
             r.beginObject()
             while (r.hasNext()) {
                 if (r.nextName() != "events") { r.skipValue(); continue }
                 r.beginArray()
-                while (r.hasNext()) event(r)?.takeIf { Football.keep(it) }?.let { out += it }
+                while (r.hasNext()) event(r)?.takeIf { taste.keep(it) }?.let { out += it }
                 r.endArray()
             }
             r.endObject()
@@ -417,10 +481,10 @@ object MatchRepo {
 
     // --- FIFA -----------------------------------------------------------------------------------------------------
 
-    /** The same club must have one id in both feeds, or it would not be recognised as followed. */
+    /** The same club must have one id in both feeds, or a favourite would only be recognised in one of them. */
     private val FIFA_IDS = mapOf(
-        "343" to Football.ZAMALEK, "1897032" to Football.AHLY, "1882934" to Football.TRABZONSPOR,
-        "31018" to "432", "33163" to "436", "44163" to "1895",
+        "343" to Football.ZAMALEK, "1897032" to "10207", "2000018979" to Football.PYRAMIDS, "400097917" to "132883", // ... Al Ahly, Pyramids, ZED
+        "1882934" to "997", "31018" to "432", "33163" to "436", "44163" to "1895", // Trabzonspor, Galatasaray, Fenerbah\u00E7e, Be\u015Fikta\u015F
     )
 
     /** Plainer names than the feeds', and FIFA's outdated ones for two Egyptian clubs. */
@@ -430,7 +494,23 @@ object MatchRepo {
         "Abu Qair Semad" to "Abou Qir", "Ghazl Al-Mehalla" to "El Mahalla", "Asyut Petrol" to "Asyut", "El Gouna FC" to "El Gouna",
     )
 
-    private fun refreshFifa(ctx: Context, now: Long, force: Boolean): Boolean {
+    internal fun teams(slug: String, g: Group): List<Fav> =
+        get("$ESPN/$slug/teams?limit=200") { s -> TeamDirectory.parse(JSONObject(s.bufferedReader().readText()), g) { SHORT[it] } }
+
+    /** FIFA has no team list for a league, but a month of fixtures names every club in it. */
+    internal fun egyptianTeams(): List<Fav> {
+        val day = Instant.now().epochSecond / 86_400 * 86_400
+        return get("$FIFA/calendar/matches?idCompetition=${Football.EGYPT_LEAGUE}&from=${Instant.ofEpochSecond(day - 30 * 86_400)}&to=${Instant.ofEpochSecond(day + 30 * 86_400)}&language=en&count=200") { s ->
+            val a = JSONObject(s.bufferedReader().readText()).getJSONArray("Results")
+            val league = Football.comp(Football.EGYPT_LEAGUE)!!
+            (0 until a.length()).mapNotNull { fifa(league, a.getJSONObject(it)) }.flatMap { listOf(it.home, it.away) }.distinctBy { it.id }
+                .map { Fav(it.id, it.name, it.short, it.logo, Group.EGYPT) }
+        }
+    }
+
+    private fun refreshFifa(ctx: Context, taste: Taste, now: Long, force: Boolean): Boolean {
+        val comps = Football.COMPS.filter { it.slug.isEmpty() && taste.wants(it) }
+        if (comps.isEmpty()) return false
         val f = fifaFile(ctx)
         val age = now - f.lastModified()
         val on = read(f).any { it.unsettled(now) }
@@ -440,11 +520,11 @@ object MatchRepo {
             else -> if (force) 60_000L else 6 * HOUR
         }
         if (age in 0 until limit) return false
-        return fetchFifa(ctx, Football.COMPS.filter { it.slug.isEmpty() }, now - 36 * HOUR, now + (DAYS_AHEAD + 1) * 24 * HOUR, now)
+        return fetchFifa(ctx, taste, comps, now - 36 * HOUR, now + (DAYS_AHEAD + 1) * 24 * HOUR, now)
     }
 
     /** Refetches [comps] between two moments and merges them into the stored matches. A failed one keeps its old copy. */
-    private fun fetchFifa(ctx: Context, comps: List<Comp>, begin: Long, end: Long, now: Long): Boolean {
+    private fun fetchFifa(ctx: Context, taste: Taste, comps: List<Comp>, begin: Long, end: Long, now: Long): Boolean {
         val f = fifaFile(ctx)
         // Whole UTC days: the feed answers a bare "null" to anything finer than an hour.
         val from = begin - begin.mod(24 * HOUR)
@@ -453,7 +533,7 @@ object MatchRepo {
         for (c in comps) runCatching {
             get("$FIFA/calendar/matches?idCompetition=${c.id}&from=${Instant.ofEpochSecond(from / 1000)}&to=${Instant.ofEpochSecond(to / 1000)}&language=en&count=200") { s ->
                 val a = JSONObject(s.bufferedReader().readText()).getJSONArray("Results")
-                fresh[c.id] = (0 until a.length()).mapNotNull { fifa(c, a.getJSONObject(it)) }.filter { Football.keep(it) }
+                fresh[c.id] = (0 until a.length()).mapNotNull { fifa(c, a.getJSONObject(it)) }.filter { taste.keep(it) }
             }
         }.onFailure { Log.w(TAG, "FIFA fetch failed for ${c.name}: $it") }
         if (fresh.isEmpty()) return false
@@ -537,7 +617,7 @@ object MatchPick {
     /** Rows from here up are "expanded": the rest of today, then of the coming days, join the big games. */
     const val COMPACT = 3
 
-    fun pick(all: List<Match>, now: Long, zone: ZoneId, capacity: Int): List<Match> {
+    fun pick(all: List<Match>, taste: Taste, now: Long, zone: ZoneId, capacity: Int): List<Match> {
         fun day(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
         val today = day(now)
         // A match that started late last night still belongs to "now" while it runs and for a few hours after.
@@ -559,14 +639,14 @@ object MatchPick {
                 n++
             }
         }
-        val next = coming.filter { it.best }
-        add(current.filter { it.best }.sortedWith(compareBy<Match>({ urgency(it) }, { !it.followed }, { Football.order(it.comp) }, { it.at })))
+        val next = coming.filter { taste.best(it) }
+        add(current.filter { taste.best(it) }.sortedWith(compareBy<Match>({ urgency(it) }, { !taste.favourite(it) }, { Football.order(it.comp) }, { it.at })))
         if (capacity > COMPACT) {
             add(next, limit = 3)
-            add(current.filter { !it.best }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { Football.order(it.comp) }, { it.at })))
+            add(current.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { Football.order(it.comp) }, { it.at })))
         }
         add(next)
-        if (capacity > COMPACT) add(coming.filter { !it.best }.sortedWith(compareBy<Match>({ bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
+        if (capacity > COMPACT) add(coming.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
         return chosen.sortedWith(compareBy<Match>({ if (day(it.at) > today) 3 else urgency(it) }, { it.at }, { Football.order(it.comp) }))
     }
 }
@@ -578,7 +658,7 @@ object Badges {
     private const val FIFA = "https://api.fifa.com/api/v3/picture/"
 
     /** ESPN has no badge for these two, which also meet in its CAF fixtures; FIFA does. */
-    private val FROM_FIFA = mapOf(Football.ZAMALEK to "343", "20220" to "2000018979") // Zamalek, Pyramids
+    private val FROM_FIFA = mapOf(Football.ZAMALEK to "343", Football.PYRAMIDS to "2000018979")
 
     private fun file(ctx: Context, id: String) = File(File(ctx.filesDir, "badges").apply { mkdirs() }, "$id.png")
 
@@ -648,7 +728,7 @@ object MatchDemo {
             Match("demo$i", Football.comp(comp)!!, stage, at, true, side(a), side(b), x, y, s, clock, "", "National Stadium", emptyList())
         return listOf(
             m(1, "775", "Final", now - h, "Northside", "Riverton", MatchState.LIVE, 2, 1, "67'"),
-            m(2, "2391", "Semifinals", now + 2 * h, "Harbour", "Old Town", MatchState.PRE),
+            m(2, "776", "Semifinals", now + 2 * h, "Harbour", "Old Town", MatchState.PRE),
             m(3, "606", "Quarterfinals", now + 24 * h, "Eastland", "Westmark", MatchState.PRE),
             m(4, "775", "Quarterfinals", now + 25 * h, "Lakeside", "Union City", MatchState.PRE),
             m(5, "606", "Semifinals", now + 48 * h, "Norvania", "Sudland", MatchState.PRE),

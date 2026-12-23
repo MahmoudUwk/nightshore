@@ -167,6 +167,7 @@ private enum class ZonePickerTarget { PRIMARY, SECOND }
 
 class MainActivity : ComponentActivity() {
     private var openLocationToken by mutableIntStateOf(0)
+    private var openMatchesToken by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -175,13 +176,15 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Ink.NIGHT))
         Refresher.schedule(this)
         if (intent?.data?.getQueryParameter("focus") == "location") openLocationToken++
-        setContent { NightshoreAppScreen(openLocationToken) }
+        if (intent?.data?.getQueryParameter("focus") == "matches") openMatchesToken++
+        setContent { NightshoreAppScreen(openLocationToken, openMatchesToken) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.data?.getQueryParameter("focus") == "location") openLocationToken++
+        if (intent.data?.getQueryParameter("focus") == "matches") openMatchesToken++
     }
 }
 
@@ -197,7 +200,7 @@ private class Entry(
 private val ENTRIES = listOf(
     Entry(Kind.WEATHER, "Weather", "Forecast, sparkline or arc. Expand for clock.", 235f,
         "Add to home screen" to WeatherReceiver::class.java, "Add strip" to WeatherStripReceiver::class.java),
-    Entry(Kind.MATCHES, "Matches", "Big football games with live scores.", 166f,
+    Entry(Kind.MATCHES, "Matches", "Your teams and the biggest football games, live.", 166f,
         "Add to home screen" to MatchesReceiver::class.java),
     Entry(Kind.PULSE, "Pulse", "Battery, power, temp, RAM & CPU.", 166f,
         "Add to home screen" to PulseReceiver::class.java),
@@ -276,7 +279,7 @@ private fun pin(ctx: Context, receiver: Class<*>): Boolean {
 }
 
 @Composable
-private fun NightshoreAppScreen(openLocationToken: Int) {
+private fun NightshoreAppScreen(openLocationToken: Int, openMatchesToken: Int) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val scope = rememberCoroutineScope()
@@ -287,6 +290,12 @@ private fun NightshoreAppScreen(openLocationToken: Int) {
     var zonePicker by remember { mutableStateOf<ZonePickerTarget?>(null) }
     var showLocationDialog by remember { mutableStateOf(openLocationToken > 0) }
 
+    LaunchedEffect(openMatchesToken) {
+        if (openMatchesToken > 0) {
+            tab = AppTab.WIDGETS
+            selected = ENTRIES.first { it.kind == Kind.MATCHES }
+        }
+    }
     LaunchedEffect(openLocationToken) {
         if (openLocationToken > 0) {
             tab = AppTab.SETTINGS
@@ -425,6 +434,7 @@ private fun NightshoreAppScreen(openLocationToken: Int) {
                             prefs = prefs,
                             rev = rev,
                             onChange = ::restyle,
+                            onRev = { rev++ },
                             onOpenSecondZone = { zonePicker = ZonePickerTarget.SECOND },
                             onGoSetLocation = {
                                 tab = AppTab.SETTINGS
@@ -502,6 +512,7 @@ private fun WidgetsTab(
     prefs: Prefs,
     rev: Int,
     onChange: () -> Unit,
+    onRev: () -> Unit,
     onOpenSecondZone: () -> Unit,
     onGoSetLocation: () -> Unit,
     onAllowCalendar: () -> Unit,
@@ -606,10 +617,7 @@ private fun WidgetsTab(
                 SecondaryPill("Open live monitor") { ctx.startActivity(PulseActivity.intent(ctx)) }
             }
             Kind.MATCHES -> {
-                Text(
-                    "Always shows Zamalek, Al Ahly, Trabzonspor and Egypt, plus the biggest games. Make the widget taller for more of today.",
-                    color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
-                )
+                MatchSettings(rev, onRev)
                 SecondaryPill("Open all matches") { ctx.startActivity(MatchesActivity.intent(ctx)) }
             }
             Kind.AGENDA, Kind.HERO -> Unit
@@ -1207,7 +1215,7 @@ private fun CalloutRow(message: String, action: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Label(text: String) {
+internal fun Label(text: String) {
     Text(text, color = Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter, modifier = Modifier.padding(top = 2.dp))
 }
 
@@ -1237,7 +1245,7 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
 }
 
 @Composable
-private fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).toggleable(checked, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
@@ -1256,7 +1264,7 @@ private fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (B
 }
 
 @Composable
-private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val fill by animateColorAsState(if (selected) Ui.accent.copy(alpha = 0.16f) else Color.Transparent, tween(180), label = "chip")
     val ink by animateColorAsState(if (selected) Ui.accent else Ui.text2, tween(180), label = "chipText")
     Box(
@@ -1286,7 +1294,7 @@ private fun PrimaryPill(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SecondaryPill(label: String, onClick: () -> Unit) {
+internal fun SecondaryPill(label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -1301,7 +1309,7 @@ private fun SecondaryPill(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SubtleAction(label: String, onClick: () -> Unit) {
+internal fun SubtleAction(label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -1313,7 +1321,7 @@ private fun SubtleAction(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HeaderAction(label: String, onClick: () -> Unit) {
+internal fun HeaderAction(label: String, onClick: () -> Unit) {
     Box(
         Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,

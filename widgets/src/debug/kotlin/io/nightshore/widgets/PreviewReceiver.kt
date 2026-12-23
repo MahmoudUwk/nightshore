@@ -21,6 +21,7 @@ import io.nightshore.widgets.data.NewsRepo
 import io.nightshore.widgets.data.PulseRepo
 import io.nightshore.widgets.data.Style
 import io.nightshore.widgets.data.TAG
+import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TimeFmt
 import io.nightshore.widgets.data.Weather
 import io.nightshore.widgets.data.WeatherRepo
@@ -67,6 +68,7 @@ class PreviewReceiver : BroadcastReceiver() {
                 Log.i(TAG, "precip note: " + (wx?.let { WeatherRender.precipNote(it, now, TimeFmt(ctx, TimeFmt.displayZone(ctx, it.zone))) }))
                 val pulse = PulseRepo.sample(ctx, recordHistory = true)
                 Log.i(TAG, "Pulse: bat=${pulse.batteryPct}% (${pulse.batteryStatus}) temp=${pulse.tempC}C pwr=${pulse.powerW}W cpu=${pulse.cpuPct}% (${pulse.cores.size} cores, peak=${pulse.peakGhz}GHz) ram=${pulse.ramPct}%")
+                val taste = if (demo) Taste(emptyList(), setOf(io.nightshore.widgets.data.Group.CAF), vip = true) else Taste.load(ctx)
                 val matches = matchCheck(ctx, demo, intent.getLongExtra("matchAt", now))
                 val dir = File(ctx.filesDir, "preview").apply { deleteRecursively(); mkdirs() }
                 fun save(name: String, b: Bitmap) = File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -86,7 +88,7 @@ class PreviewReceiver : BroadcastReceiver() {
                     save("clock_$t", ClockRender.render(ctx, w, h1, s, wx, now, static = true, previewSecondZone = if (demo) "Asia/Tokyo" else io.nightshore.widgets.data.Prefs(ctx).secondZone).bitmap)
                     save("news2_$t", NewsRender.render(ctx, w, h2, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                     for ((n, hh) in listOf("1" to h1, "2" to h2, "3" to h3, "4" to 344f)) {
-                        save("matches${n}_$t", MatchRender.render(ctx, w, hh, s, matches, intent.getLongExtra("matchAt", now), false, intent.getLongExtra("matchAt", now)).bitmap)
+                        save("matches${n}_$t", MatchRender.render(ctx, w, hh, s, matches, taste, intent.getLongExtra("matchAt", now), false, intent.getLongExtra("matchAt", now)).bitmap)
                     }
                     save("news4_$t", NewsRender.render(ctx, w, 320f, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                 }
@@ -108,9 +110,9 @@ class PreviewReceiver : BroadcastReceiver() {
         val all = MatchRepo.load(ctx)
         val fmt = TimeFmt(ctx, TimeFmt.displayZone(ctx))
         fun line(m: Match) = "${fmt.date(m.at)} ${MatchRender.centre(m, at, fmt)} ${MatchRender.status(m, at, fmt, true)} | ${m.home.short} v ${m.away.short} | ${m.comp.name} ${m.stage}"
-        for ((d, ms) in all.groupBy { fmt.date(it.at) }) Log.i(TAG, "MATCHDAY $d: ${ms.size} kept, best: " + ms.filter { it.best }.joinToString("; ") { "${it.home.short}-${it.away.short}" })
-        for (cap in listOf(1, 3, 5, 7)) MatchPick.pick(all, at, fmt.zone, cap).forEach { Log.i(TAG, "PICK$cap ${line(it)}") }
-        Badges.ensure(ctx, MatchPick.pick(all, at, fmt.zone, 9).flatMap { listOf(it.home, it.away) })
+        for ((d, ms) in all.groupBy { fmt.date(it.at) }) Log.i(TAG, "MATCHDAY $d: ${ms.size} kept, best: " + ms.filter { Taste.load(ctx).best(it) }.joinToString("; ") { "${it.home.short}-${it.away.short}" })
+        for (cap in listOf(1, 3, 5, 7)) MatchPick.pick(all, Taste.load(ctx), at, fmt.zone, cap).forEach { Log.i(TAG, "PICK$cap ${line(it)}") }
+        Badges.ensure(ctx, MatchPick.pick(all, Taste.load(ctx), at, fmt.zone, 9).flatMap { listOf(it.home, it.away) })
         all
     }
 

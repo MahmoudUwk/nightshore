@@ -12,7 +12,7 @@ Widgets:
 - Clock: Native TextClock, date, day-progress hairline with sunrise/sunset ticks, and an optional second time zone (searchable IANA picker).
 - System Pulse: Battery, charging power, temperature, RAM, and per-core CPU frequency read 100% locally with zero extra permissions.
 - AI briefing: Headlines from the public HuggingNews Atom feed with an in-app reader (fetched only while placed; no AI runs in the app).
-- Matches: Football fixtures and live scores with the biggest games first. Make it taller for more, or tap it for the full week with scorers (fetched only while in use).
+- Matches: Football fixtures and live scores for your favourite teams and the biggest games. Choose teams and competitions, make it taller for more, or tap it for the full week with scorers (fetched only while in use).
 - Agenda: Next-up countdown and events from Android's local calendar store (enable "Sync calendars" in Outlook if you use Outlook).
 - Dashboard: Weather and upcoming events side by side.
 - Live wallpapers: Browse free looping wallpapers and download the ones you like (fetched only when you open the gallery).

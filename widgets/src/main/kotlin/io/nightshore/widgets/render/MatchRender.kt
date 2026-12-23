@@ -9,6 +9,7 @@ import io.nightshore.widgets.data.MatchPick
 import io.nightshore.widgets.data.MatchState
 import io.nightshore.widgets.data.Side
 import io.nightshore.widgets.data.Style
+import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TimeFmt
 import kotlin.math.min
 
@@ -29,11 +30,11 @@ object MatchRender {
     fun capacity(h: Float, style: Style): Int =
         if (h < COMPACT_H) 1 else ((h - top(style) - HEADER - 7f - bottom(style)) / ROW).toInt().coerceIn(1, 14)
 
-    fun render(ctx: Context, w: Float, h: Float, style: Style, all: List<Match>, fetchedAt: Long, busy: Boolean, now: Long): Rendered {
+    fun render(ctx: Context, w: Float, h: Float, style: Style, all: List<Match>, taste: Taste, fetchedAt: Long, busy: Boolean, now: Long): Rendered {
         val p = Pane(ctx, w, h, style, maxPixels = 750_000f) // small badges and text turn soft at the usual cap
         p.background()
         val fmt = TimeFmt(ctx, TimeFmt.displayZone(ctx))
-        val shown = MatchPick.pick(all, now, fmt.zone, capacity(h, style))
+        val shown = MatchPick.pick(all, taste, now, fmt.zone, capacity(h, style))
         val fresh = now - fetchedAt < 6 * 60_000L
 
         if (h < COMPACT_H) {
@@ -47,15 +48,25 @@ object MatchRender {
         val headY = top(style) + HEADER / 2f
         val rx = w - pad - HEADER / 2f
         NewsRender.refreshButton(p, rx, headY, HEADER)
-        p.hit(rx - HEADER / 2f - 10f, 0f, HEADER + pad + 10f, top(style) + HEADER + 6f, Act.Refresh)
+        var left = rx - HEADER / 2f
+        if (taste.vipMatters) {
+            val hitRight = left - 4f
+            left = LabelSwitch.draw(p, "VIP", left - 9f, headY, taste.vip, Ink.CREAM, compact = false, Act.ToggleVip)
+            p.hit(left - 8f, 0f, hitRight - left + 8f, top(style) + HEADER + 6f, Act.ToggleVip)
+            p.hit(hitRight, 0f, w - hitRight, top(style) + HEADER + 6f, Act.Refresh)
+        } else p.hit(left - 10f, 0f, w - left + 10f, top(style) + HEADER + 6f, Act.Refresh)
         val live = shown.count { it.running(now) }
         val dot = if (live > 0) Ink.CREAM else Ink.ACCENT
         p.c.drawCircle(pad + 7f, headY, 5.4f, p.fill(Ink.a(dot, 0.22f)))
         p.c.drawCircle(pad + 7f, headY, 2.7f, p.fill(dot))
         val titleP = p.tp(14f, Ink.TEXT, 650, spacing = 0.01f)
         p.text("Matches", pad + 18f, headY + 4.8f, titleP)
-        val meta = if (busy) "Updating\u2026" else if (fetchedAt == 0L) "" else listOfNotNull(if (live > 0) "$live live" else null, fmt.time(fetchedAt)).joinToString("  \u00B7  ")
-        if (meta.isNotEmpty()) p.text("  \u00B7  $meta", pad + 18f + titleP.measureText("Matches"), headY + 4.4f, p.tp(11f, p.text2, 460))
+        val metaX = pad + 18f + titleP.measureText("Matches")
+        val metaP = p.tp(11f, p.text2, 460)
+        val liveNow = if (live > 0) "$live live" else null
+        val metas = if (busy) listOf("Updating\u2026") else if (fetchedAt == 0L) emptyList()
+        else listOfNotNull(listOfNotNull(liveNow, fmt.time(fetchedAt)).joinToString("  \u00B7  "), liveNow, fmt.time(fetchedAt))
+        metas.map { "  \u00B7  $it" }.firstOrNull { metaP.measureText(it) <= left - 6f - metaX }?.let { p.text(it, metaX, headY + 4.4f, metaP) }
 
         val y0 = top(style) + HEADER + 7f
         val avail = h - bottom(style) - y0

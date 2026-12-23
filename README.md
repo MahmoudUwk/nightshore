@@ -54,7 +54,7 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
   <img src="screenshots/matches.png" alt="Matches football widget" width="420" />
 </p>
 
-*Matches shows Zamalek, Al Ahly, Trabzonspor, Egypt and the biggest games. Make it taller for more, or tap it for every match with scorers. Scores update every minute or two while a match is on and the screen is awake. Demo teams shown.*
+*Pick your favourite teams and competitions under **Widgets → Matches**. Make the widget taller for more, or tap it for every match with scorers. The **`VIP` switch** hides favourites and local competitions and keeps the big international ones. Scores update every minute or two while a match is on and the screen is awake. Demo teams shown.*
 
 | Agenda (demo events) | Dashboard (weather + demo events) |
 | :---: | :---: |
