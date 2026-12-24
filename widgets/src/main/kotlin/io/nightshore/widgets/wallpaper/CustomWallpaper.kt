@@ -25,14 +25,20 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import io.nightshore.widgets.data.Prefs
 import io.nightshore.widgets.data.TAG
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -61,63 +67,123 @@ object WallpaperHelper {
     fun videoFile(ctx: Context) = File(dir(ctx), "custom.mp4")
     fun hasVideo(ctx: Context): Boolean = videoFile(ctx).let { it.exists() && it.length() > 0L }
 
-    /** The same video followed by itself backward. It exists only while the wallpaper should play that way. */
-    private fun boomerangFile(ctx: Context) = File(dir(ctx), "boomerang.mp4")
-    fun playsBothWays(ctx: Context): Boolean = boomerangFile(ctx).exists()
+    /**
+     * What was made of the saved video to suit the settings, if its own frames don't. The name says what it is,
+     * because the `:wallpaper` process reads it too and would keep using the preferences it started with.
+     */
+    private class Made(val file: File, val speed: Float, val fps: Float)
 
-    /** What the wallpaper plays. */
-    fun playedFile(ctx: Context): File = boomerangFile(ctx).takeIf { it.exists() } ?: videoFile(ctx)
+    private val MADE = Regex("(?:both|forward)_([\\d.]+)_([\\d.]+)\\.mp4")
+    private fun made(ctx: Context): Made? = dir(ctx).listFiles().orEmpty().firstNotNullOfOrNull { f ->
+        MADE.matchEntire(f.name)?.destructured?.let { (speed, fps) -> Made(f, speed.toFloat(), fps.toFloat()) }
+    }
+
+    private fun tidy(ctx: Context, keep: File? = null) =
+        dir(ctx).listFiles().orEmpty().forEach { if (it != keep && it != videoFile(ctx) && it != speedFile(ctx)) it.delete() }
+
+    class Playback(val file: File, val rate: Float, val fps: Float)
+
+    /** What the wallpaper plays, how fast, and how many frames a second that shows. */
+    fun playback(ctx: Context): Playback {
+        val made = made(ctx)
+        val rate = speed(ctx) / (made?.speed ?: 1f)
+        return Playback(made?.file ?: videoFile(ctx), rate, (made?.fps ?: ownFps(ctx)) * rate)
+    }
+
+    private fun ownFps(ctx: Context) = Prefs(ctx).sp.getFloat("wp_fps", 24f).coerceIn(15f, 60f)
 
     fun clearVideo(ctx: Context) {
         videoFile(ctx).delete()
-        boomerangFile(ctx).delete()
+        tidy(ctx)
         val sp = Prefs(ctx).sp
-        sp.edit().remove("wp_fps").remove("wp_summary").apply()
+        sp.edit().remove("wp_fps").remove("wp_summary").remove("wp_failed").apply()
     }
 
     val SPEEDS = listOf(0.5f, 0.8f, 1f, 1.5f, 2f)
-
-    // A file, because the `:wallpaper` process would keep using the preferences it read when it started.
     private fun speedFile(ctx: Context) = File(dir(ctx), "speed")
     fun speed(ctx: Context): Float = runCatching { speedFile(ctx).readText().trim().toFloat() }.getOrNull()?.takeIf { it in SPEEDS } ?: 1f
-    fun setSpeed(ctx: Context, speed: Float) = speedFile(ctx).writeText(speed.toString())
-
-    /** Outlives the screen that started it: making the backward half of a long video takes a while. */
-    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val _turning = MutableStateFlow<Float?>(null)
-
-    /** How much of the backward half is done, or null when none is being made. */
-    val turning = _turning.asStateFlow()
-
-    /** Whether new videos should play forward and then backward. */
-    fun wantsBothWays(ctx: Context): Boolean = Prefs(ctx).sp.getBoolean("wp_both_ways", true)
-
-    /** Plays the saved video forward only, which is ready at once. */
-    fun playForwardOnly(ctx: Context) {
-        Prefs(ctx).sp.edit().putBoolean("wp_both_ways", false).apply()
-        boomerangFile(ctx).delete()
+    fun setSpeed(ctx: Context, speed: Float) {
+        speedFile(ctx).writeText(speed.toString())
+        Prefs(ctx).sp.edit().remove("wp_failed").apply()
     }
 
-    /** Prepares the saved video to play forward and then backward. Until it is ready, it plays forward only. */
-    suspend fun playBothWays(context: Context): Result<Unit> {
+    /** Whether the video plays forward and then backward: always for new ones, unless it was switched off. */
+    fun bothWays(ctx: Context): Boolean = Prefs(ctx).sp.let { it.getBoolean("wp_both_ways", false) && !it.contains("wp_failed") }
+    fun setBothWays(ctx: Context, on: Boolean) = Prefs(ctx).sp.edit().putBoolean("wp_both_ways", on).remove("wp_failed").apply()
+
+    /** Whether every frame can stay up equally long: screens refresh 60 or 120 times a second. */
+    fun isEven(fps: Float): Boolean = (120 / fps).let { abs(it - it.roundToInt()) < 0.02f }
+
+    /** How many frames a second to make for [speed], or null if the video's own come often and evenly enough. */
+    private fun smoothFps(own: Float, speed: Float): Float? {
+        val fps = own * speed
+        return if (speed == 1f || (fps in 23.5f..60.5f && isEven(fps))) null else if (fps < 30.5f) 30f else 60f
+    }
+
+    /** Outlives the screen that started it: a long video takes a while. */
+    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Deferred<Result<Unit>>? = null
+    private val _preparing = MutableStateFlow<Float?>(null)
+
+    /** How far along [prepare] is, or null when there is nothing to do. */
+    val preparing = _preparing.asStateFlow()
+
+    /**
+     * Makes the video that the settings ask for, if its own frames don't do. Until it is ready the wallpaper plays
+     * what it has at the right speed. A later call takes over from an earlier one. Call it on the main thread.
+     */
+    suspend fun prepare(context: Context): Result<Unit> {
         val ctx = context.applicationContext
-        if (!_turning.compareAndSet(null, 0f)) return Result.failure(Boomerang.Unplayable("Still working on the last video."))
-        Prefs(ctx).sp.edit().putBoolean("wp_both_ways", true).apply()
-        return worker.async {
-            val tmp = File(dir(ctx), "boomerang.tmp")
-            try {
-                runCatching {
-                    val mode = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).mode
-                    val screen = Size(min(mode.physicalWidth, mode.physicalHeight), max(mode.physicalWidth, mode.physicalHeight))
-                    Boomerang(screen) { _turning.value = it }.write(videoFile(ctx), tmp)
-                    if (!tmp.renameTo(boomerangFile(ctx))) throw Boomerang.Unplayable("Couldn\u2019t save the video.")
-                }.onFailure { Log.w(TAG, "could not make the backward half", it) }
-                    .recoverCatching { throw it as? Boomerang.Unplayable ?: Boomerang.Unplayable("This video can\u2019t be played backward on this phone.") }
-            } finally {
-                tmp.delete()
-                _turning.value = null
-            }
-        }.await()
+        val before = job
+        var mine = worker.async {
+            before?.cancelAndJoin()
+            make(ctx)
+        }
+        job = mine
+        while (true) try {
+            return mine.await()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            mine = job!!
+        }
+    }
+
+    private suspend fun make(ctx: Context): Result<Unit> {
+        val sp = Prefs(ctx).sp
+        val bothWays = bothWays(ctx)
+        val fps = smoothFps(ownFps(ctx), speed(ctx))
+        val speed = if (fps == null) 1f else speed(ctx)
+        val target = File(dir(ctx), "${if (bothWays) "both" else "forward"}_${speed}_${fps ?: ownFps(ctx)}.mp4")
+        if (!hasVideo(ctx) || target.exists() || (!bothWays && fps == null)) {
+            tidy(ctx, keep = target)
+            return Result.success(Unit)
+        }
+        if (sp.contains("wp_failed")) return Result.success(Unit)
+        val tmp = File(dir(ctx), "making.tmp")
+        val running = currentCoroutineContext()
+        _preparing.value = 0f
+        try {
+            val mode = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).mode
+            val screen = Size(min(mode.physicalWidth, mode.physicalHeight), max(mode.physicalWidth, mode.physicalHeight))
+            VideoPrep(screen) {
+                running.ensureActive()
+                _preparing.value = it
+            }.write(videoFile(ctx), tmp, bothWays, speed, fps)
+            if (!tmp.renameTo(target)) VideoPrep.fail("Couldn\u2019t save the video.")
+            tidy(ctx, keep = target)
+            return Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not prepare the video", t)
+            sp.edit().putBoolean("wp_failed", true).apply()
+            tidy(ctx)
+            val why = (t as? VideoPrep.Unplayable)?.message ?: "This video can\u2019t be prepared on this phone."
+            return Result.failure(VideoPrep.Unplayable(why + if (bothWays) " It loops forward only." else " It may look uneven at this speed."))
+        } finally {
+            tmp.delete()
+            _preparing.value = null
+        }
     }
 
     /** Decodes and scales a picked image safely, then applies it to Home, Lock, or both. */
@@ -167,12 +233,14 @@ object WallpaperHelper {
                 outTmp.copyTo(dest, overwrite = true)
                 outTmp.delete()
             }
-            boomerangFile(ctx).delete()
+            tidy(ctx)
+            val sp = Prefs(ctx).sp
             val summary = buildString {
                 append("${info.durationSec}s \u00B7 ${info.width}\u00D7${info.height} \u00B7 ${"%.1f".format(info.sizeMb)} MB")
                 append(if (info.audioStripped) " (audio removed)" else " (video only)")
             }
-            Prefs(ctx).sp.edit().putFloat("wp_fps", info.fps).putString("wp_summary", summary).apply()
+            sp.edit().putFloat("wp_fps", info.fps).putString("wp_summary", summary).remove("wp_failed")
+                .putBoolean("wp_both_ways", sp.getBoolean("wp_both_ways", true)).apply()
             info
         } finally {
             incoming.delete()
@@ -367,7 +435,8 @@ class CustomVideoWallpaper : WallpaperService() {
 
         private fun start(holder: SurfaceHolder) {
             if (player != null) return
-            val file = WallpaperHelper.playedFile(this@CustomVideoWallpaper)
+            val play = WallpaperHelper.playback(this@CustomVideoWallpaper)
+            val file = play.file
             val surface = holder.surface
             if (surface == null || !surface.isValid) return
             if (!file.exists() || file.length() == 0L) {
@@ -387,9 +456,10 @@ class CustomVideoWallpaper : WallpaperService() {
             val version = "${file.name} ${file.lastModified()} ${file.length()}"
             if (version != playing) position = 0
             playing = version
-            val speed = WallpaperHelper.speed(this@CustomVideoWallpaper)
-            val fps = Prefs(this@CustomVideoWallpaper).sp.getFloat("wp_fps", 24f).coerceIn(15f, 60f) * speed
-            runCatching { surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
+            // Android rounds the hint to a rate the screen can divide. If frames come at another one, every few of
+            // them stay up twice as long, so ask for a finer rhythm then.
+            val hint = if (WallpaperHelper.isEven(play.fps)) play.fps else 60f
+            runCatching { surface.setFrameRate(hint, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
             val saver = isPowerSave()
             runCatching {
                 val mp = MediaPlayer()
@@ -401,7 +471,7 @@ class CustomVideoWallpaper : WallpaperService() {
                 mp.setOnPreparedListener {
                     if (saver) it.setOnSeekCompleteListener { p -> p.pause() }
                     it.seekTo(position.toLong(), MediaPlayer.SEEK_CLOSEST)
-                    if (speed != 1f) runCatching { it.playbackParams = PlaybackParams().setSpeed(speed) }
+                    if (play.rate != 1f) runCatching { it.playbackParams = PlaybackParams().setSpeed(play.rate) }
                     it.start()
                 }
                 mp.setOnErrorListener { _, what, extra ->

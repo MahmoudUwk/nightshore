@@ -1016,17 +1016,17 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var galleryNote by remember { mutableStateOf("") }
-    var forwardOnly by remember { mutableStateOf<String?>(null) }
+    var playNote by remember { mutableStateOf("") }
     val hasVideo = remember(rev) { WallpaperHelper.hasVideo(ctx) }
     val summary = remember(rev) { prefs.sp.getString("wp_summary", "") ?: "" }
     val activeLive = remember(rev) { WallpaperManager.getInstance(ctx).wallpaperInfo?.packageName == ctx.packageName }
-    val turning by WallpaperHelper.turning.collectAsState()
-    val working = busy || turning != null
-    val bothWays = remember(rev, turning == null) { WallpaperHelper.playsBothWays(ctx) }
+    val preparing by WallpaperHelper.preparing.collectAsState()
+    val working = busy || preparing != null
+    val bothWays = remember(rev) { WallpaperHelper.bothWays(ctx) }
     val speed = remember(rev) { WallpaperHelper.speed(ctx) }
     val view = LocalView.current
-    DisposableEffect(turning != null) {
-        view.keepScreenOn = turning != null
+    DisposableEffect(preparing != null) {
+        view.keepScreenOn = preparing != null
         onDispose { view.keepScreenOn = false }
     }
 
@@ -1039,17 +1039,23 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         }.onFailure { status = "Live wallpapers aren\u2019t supported on this device." }
     }
 
-    /** A new video is saved: give it its backward half if wanted, then offer to set it. */
+    suspend fun prepare() {
+        playNote = ""
+        WallpaperHelper.prepare(ctx).onFailure { playNote = it.message.orEmpty() }
+        onChanged()
+    }
+
+    /** A new video is saved: make it play as chosen, then offer to set it. */
     suspend fun finishVideo() {
         status = ""
-        forwardOnly = null
+        busy = false
         onChanged()
-        if (WallpaperHelper.wantsBothWays(ctx)) {
-            WallpaperHelper.playBothWays(ctx).onFailure { forwardOnly = "${it.message} It loops forward only." }
-            onChanged()
-        }
+        prepare()
         openLivePicker()
     }
+
+    // Picks up where it left off if the app was closed halfway through.
+    LaunchedEffect(Unit) { prepare() }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -1084,7 +1090,7 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
 
     Card("Wallpaper") {
         Label("Nightshore live wallpapers")
-        Gallery(working, downloading?.let { (id, p) -> id to (turning?.let { "Preparing ${(it * 100).toInt()}%" } ?: "Downloading $p%") }, galleryNote) { item ->
+        Gallery(working, downloading?.let { (id, p) -> id to (preparing?.let { "Preparing ${(it * 100).toInt()}%" } ?: "Downloading $p%") }, galleryNote) { item ->
             busy = true
             galleryNote = ""
             downloading = item.id to 0
@@ -1110,7 +1116,7 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         Label("Silent video")
         if (hasVideo) {
             Text(
-                (if (activeLive) "Active \u00B7 " else "") + summary.ifBlank { "Video ready" },
+                preparing?.let { "Preparing ${(it * 100).toInt()}%" } ?: (if (activeLive) "Active \u00B7 " else "") + summary.ifBlank { "Video ready" },
                 color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter,
             )
         }
@@ -1127,27 +1133,20 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
             }
         }
         if (hasVideo) {
-            ToggleRow(
-                "Play back and forth",
-                turning?.let { "Preparing ${(it * 100).toInt()}%" } ?: forwardOnly ?: "Forward, then backward, so the loop never jumps.",
-                bothWays || turning != null,
-            ) { on ->
-                if (working) return@ToggleRow
-                status = ""
-                forwardOnly = null
-                if (on) scope.launch {
-                    WallpaperHelper.playBothWays(ctx).onFailure { forwardOnly = "${it.message} It loops forward only." }
-                    onChanged()
-                } else {
-                    WallpaperHelper.playForwardOnly(ctx)
-                    onChanged()
-                }
+            ToggleRow("Play back and forth", "Forward, then backward, so the loop never jumps.", bothWays) { on ->
+                if (busy) return@ToggleRow
+                WallpaperHelper.setBothWays(ctx, on)
+                onChanged()
+                scope.launch { prepare() }
             }
             Label("Speed")
             Segmented(WallpaperHelper.SPEEDS.map { "${it.toString().removeSuffix(".0")}\u00D7" }, WallpaperHelper.SPEEDS.indexOf(speed)) {
+                if (busy) return@Segmented
                 WallpaperHelper.setSpeed(ctx, WallpaperHelper.SPEEDS[it])
                 onChanged()
+                scope.launch { prepare() }
             }
+            if (playNote.isNotEmpty()) Text(playNote, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
             SubtleAction("Remove saved video") {
                 if (working) return@SubtleAction
                 WallpaperHelper.clearVideo(ctx)
