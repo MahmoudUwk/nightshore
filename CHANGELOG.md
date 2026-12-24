@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-12-24)
+- **Match pages**: tap a match, on the widget or in the list, to open it.
+  - **Events**: goals with who set them up, cards, substitutions and penalty shoot-outs, minute by minute.
+  - **Line-ups**: both teams on a pitch in their formation, with goals, cards and substitutions marked, and the bench below.
+  - **Stats**: possession, shots, corners, passes, fouls and more, side by side.
+  - **Form**, before kick-off: each team's last five matches and the last times they met.
+- **Scorers on the widget**: who scored and when, under the score, wherever there is room.
+- For the Egyptian league and the Turkish cups, FIFA's feed has events, line-ups and possession, but no shots or passes, form or past meetings.
+- A match page is only asked for when you open it, and once a minute while the match is being played and the page is on screen.
+
 ## 0.4.1 (2026-12-24)
 - **One button for your own wallpapers**: **Choose image or video** opens both and works out which one you picked. For an image, it then asks whether to use it on the home screen, the lock screen or both.
 - **Apply** is switched off and shows the progress while a video is being prepared, and buttons that can't be used at the moment are dimmed.

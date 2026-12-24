@@ -155,6 +155,7 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.PulseToggleLive -> actionRunCallback<PulseToggleLiveCallback>()
     Act.ToggleVip -> actionRunCallback<VipCallback>()
     Act.Matches -> actionStartActivity(MatchesActivity.intent(ctx))
+    is Act.OpenMatch -> actionStartActivity(MatchesActivity.intent(ctx, act.id))
     is Act.OpenStory -> actionStartActivity(NewsActivity.intent(ctx, act.link.ifEmpty { null }))
     is Act.OpenEvent -> actionStartActivity(LinkActivity.intent(ctx, "event/${act.id}/${act.begin}/${act.end}/${act.calendarId}"))
 }
@@ -232,9 +233,14 @@ private fun Layers(r: Rendered, middle: (@Composable () -> Unit)? = null) {
             }
         }
         middle?.invoke()
-        r.hits.take(9).forEach { h ->
-            Box(GlanceModifier.fillMaxSize().padding(start = h.x.dp, top = h.y.dp)) {
-                Box(GlanceModifier.size(h.w.dp, h.h.dp).clickable(toAction(ctx, h.act))) {}
+        // Glance allows ten views in a box.
+        r.hits.take(18).chunked(9).forEach { group ->
+            Box(GlanceModifier.fillMaxSize()) {
+                group.forEach { h ->
+                    Box(GlanceModifier.fillMaxSize().padding(start = h.x.dp, top = h.y.dp)) {
+                        Box(GlanceModifier.size(h.w.dp, h.h.dp).clickable(toAction(ctx, h.act))) {}
+                    }
+                }
             }
         }
     }

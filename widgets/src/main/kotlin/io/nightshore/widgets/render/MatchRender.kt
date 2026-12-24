@@ -20,7 +20,7 @@ import kotlin.math.min
 
 /**
  * Football. One row high: the single most important match. Two rows: the big games. Taller: the rest of today
- * joins them. A tap anywhere opens the full list.
+ * joins them, and scorers stand under the scores. A tap opens that match, or the full list from the header.
  */
 object MatchRender {
     /** A match card with the gap under it: as designed, squeezed to get three into a two-row widget, and at most. */
@@ -29,6 +29,8 @@ object MatchRender {
     private const val ROW_MAX = 50f
     private const val HEADER = 26f
     private const val COMPACT_H = 118f
+    /** The line of scorers that a match being played or just over gets below it. */
+    private const val SCORERS = 14f
 
     private fun top(style: Style) = if (style == Style.TRANSPARENT) 5f else 12f
     private fun bottom(style: Style) = if (style == Style.TRANSPARENT) 3f else 9f
@@ -51,7 +53,7 @@ object MatchRender {
             val m = shown.firstOrNull()
             if (m == null) p.message(emptyTitle(all, fetchedAt, busy), "Tap for the full list")
             else feature(p, m, now, fmt, fresh, 0f, h)
-            return p.done(describe(shown, now, fmt), Act.Matches)
+            return p.done(describe(shown, now, fmt), if (m == null) Act.Matches else Act.OpenMatch(m.id))
         }
 
         val pad = p.pad
@@ -80,19 +82,39 @@ object MatchRender {
 
         val y0 = top(style) + HEADER + 7f
         val avail = h - bottom(style) - y0
-        when (shown.size) {
+        val rows = layout(shown, avail)
+        when (rows.size) {
             0 -> p.message(emptyTitle(all, fetchedAt, busy), if (busy || fetchedAt == 0L) null else "Tap for the full list")
             1 -> {
                 val card = RectF(edge(p), y0, w - edge(p), y0 + avail)
                 card(p, shown[0], card, now, taste.favourite(shown[0]))
                 feature(p, shown[0], now, fmt, fresh, y0, avail)
+                p.hit(0f, y0, w, h - y0, Act.OpenMatch(shown[0].id))
             }
             else -> {
-                val rowH = min(ROW_MAX, (avail + 4f) / shown.size)
-                shown.forEachIndexed { i, m -> row(p, m, now, fmt, fresh, RectF(edge(p), y0 + rowH * i, w - edge(p), y0 + rowH * (i + 1) - 4f), taste.favourite(m)) }
+                val extra = rows.sumOf { it.second.toDouble() }.toFloat()
+                val rowH = min(ROW_MAX, (avail + 4f - extra) / rows.size)
+                var y = y0
+                for ((m, more) in rows) {
+                    row(p, m, now, fmt, fresh, RectF(edge(p), y, w - edge(p), y + rowH + more - 4f), more, taste.favourite(m))
+                    p.hit(0f, y, w, rowH + more, Act.OpenMatch(m.id))
+                    y += rowH + more
+                }
             }
         }
         return p.done(describe(shown, now, fmt), Act.Matches)
+    }
+
+    /**
+     * The matches to draw, each with the extra height its scorers need. A tall widget gives up its last coming matches
+     * for them. Where there still isn't room for all, the first ones get theirs, and those are the ones being played.
+     */
+    private fun layout(shown: List<Match>, avail: Float): List<Pair<Match, Float>> {
+        fun room(list: List<Match>, row: Float) = avail + 4f - list.size * row
+        var list = shown
+        while (list.size > MatchPick.COMPACT && list.last().state == MatchState.PRE && room(list, ROW - 2f) < list.count { it.goals.isNotEmpty() } * SCORERS) list = list.dropLast(1)
+        var spare = room(list, if (shown.size > MatchPick.COMPACT) ROW - 5f else ROW_TIGHT)
+        return list.map { m -> if (m.goals.isNotEmpty() && spare >= SCORERS) { spare -= SCORERS; m to SCORERS } else m to 0f }
     }
 
     private fun emptyTitle(all: List<Match>, fetchedAt: Long, busy: Boolean) = when {
@@ -148,8 +170,9 @@ object MatchRender {
         p.c.drawRoundRect(r, rad, rad, p.stroke(if (on) Ink.a(Ink.CREAM, 0.55f) else Ink.a(Ink.ACCENT, if (favourite) 0.38f else 0.20f), 0.9f, shadow = false))
     }
 
-    private fun row(p: Pane, m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, r: RectF, favourite: Boolean) {
-        card(p, m, r, now, favourite)
+    private fun row(p: Pane, m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, full: RectF, more: Float, favourite: Boolean) {
+        card(p, m, full, now, favourite)
+        val r = RectF(full.left, full.top, full.right, full.bottom - more)
         val cx = p.w / 2f
         val on = m.running(now)
         val badge = if (r.height() < 37f) 19f else 22f
@@ -177,6 +200,24 @@ object MatchRender {
         val base = cy + badge / 2f + 1.5f + capSize * 0.86f
         p.text(state, x, base, stateP)
         p.text(gap + cap, x + stateP.measureText(state), base, capP)
+        if (more > 0f) scorers(p, m, cx, base + 12.5f, full.width() / 2f - 20f, capSize)
+    }
+
+    /** Who scored and when, home on the left and away on the right of a small ball. */
+    private fun scorers(p: Pane, m: Match, cx: Float, base: Float, room: Float, size: Float) {
+        val tp = p.tp(size, Ink.TEXT, 500)
+        ball(p, cx, base - size * 0.34f, 3.1f)
+        for (home in listOf(true, false)) {
+            val names = m.scorers(home)
+            // Every scorer counts the same, so if the names don't fit in full they lose their initials before any is cut.
+            val text = listOf(names, names.map { it.replaceFirst(Regex("^\\p{L}\\. "), "") }).map { it.joinToString(", ") }.let { v -> v.firstOrNull { tp.measureText(it) <= room } ?: p.fit(v.last(), tp, room) }
+            if (home) p.text(text, cx - 9f, base, tp, Paint.Align.RIGHT) else p.text(text, cx + 9f, base, tp, Paint.Align.LEFT)
+        }
+    }
+
+    private fun ball(p: Pane, x: Float, y: Float, r: Float) {
+        p.c.drawCircle(x, y, r, p.fill(Ink.CREAM))
+        p.c.drawCircle(x, y, r * 0.42f, p.fill(Ink.NIGHT))
     }
 
     /** Set a long name a little smaller before cutting it. */
@@ -190,8 +231,11 @@ object MatchRender {
     private fun feature(p: Pane, m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, y: Float, hgt: Float) {
         val cx = p.w / 2f
         val on = m.running(now)
+        val names = max(m.scorers(true).size, m.scorers(false).size)
+        // With height to spare, the scorers are listed under each team, one to a line.
+        val lines = min(names, ((hgt - 52f - 17f - 14f) / 13f).toInt()).coerceAtLeast(0)
         val size = min(52f, hgt - 32f)
-        val block = size + 17f
+        val block = size + 17f + if (lines > 0) 8f + lines * 13f else 0f
         val inside = Path().apply { addRoundRect(RectF(1f, 1f, p.w - 1f, p.h - 1f), 24f, 24f, Path.Direction.CW) }
         val y0 = y + (hgt - block) / 2f
         val side = p.pad + (p.w / 2f - p.pad) * 0.36f
@@ -210,8 +254,10 @@ object MatchRender {
             badge(p, s, x - size / 2, y0, size)
             val np = p.tp(12.5f, nameInk(p, m, home), 560)
             p.text(p.fit(s.short, np, (side - 4f) * 2f), x, y0 + size + 14f, np, Paint.Align.CENTER)
+            val sp = p.tp(10.4f, p.text2, 480)
+            m.scorers(home).take(lines).forEachIndexed { i, t -> p.text(p.fit(t, sp, (side - 4f) * 2f), x, y0 + size + 14f + 8f + 13f * (i + 1) - 2f, sp, Paint.Align.CENTER) }
         }
-        val mid = y0 + block / 2f
+        val mid = y0 + (size + 17f) / 2f
         val room = p.w - 2 * (side + size / 2f) - 8f
         val text = centre(m, now, fmt)
         val big = listOf(28f, 25f, 22f, 19f).firstOrNull { p.tp(it, Ink.TEXT, 380, display = true).measureText(text) <= room } ?: 17f

@@ -58,7 +58,8 @@ class Comp(val id: String, val slug: String, val name: String, val group: Group,
 /** [tint] is the team's own colour as the feed gives it, or 0; see [TeamColors] for one that is fit to draw. */
 class Side(val id: String, val name: String, val short: String, val logo: String, val tint: Int = 0)
 
-class Goal(val home: Boolean, val text: String)
+/** [home] says which team it counts for. [note] is " (pen)", " (og)" or empty. */
+class Goal(val home: Boolean, val who: String, val minute: String, val note: String = "")
 
 class Match(
     val id: String, val comp: Comp, val stage: String, val at: Long, val timeKnown: Boolean,
@@ -85,6 +86,12 @@ class Match(
 
     /** Should have a new score or a result by now, however long ago it was last looked at. */
     fun unsettled(now: Long): Boolean = timeKnown && now >= at - 10 * 60_000L && (state == MatchState.PRE || state == MatchState.LIVE)
+
+    /** One line for each of a team's scorers: "J. Mateta 35', 59' (pen)". */
+    fun scorers(home: Boolean): List<String> =
+        goals.filter { it.home == home }.groupBy { it.who }.map { (who, g) -> "$who ${g.joinToString(", ") { it.minute + it.note }}".trim() }
+
+    fun withGoals(goals: List<Goal>) = Match(id, comp, stage, at, timeKnown, home, away, homeScore, awayScore, state, clock, pens, venue, goals)
 
     fun over(now: Long): Boolean = state == MatchState.POST || state == MatchState.OFF || now - at >= MAX_LENGTH
 
@@ -247,8 +254,8 @@ class Taste(val teams: List<Fav>, val groups: Set<Group>, val vip: Boolean) {
  * that ESPN does not carry (the Egyptian league and the Turkish cups). No key, no account, nothing about the user is sent.
  */
 object MatchRepo {
-    private const val ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer"
-    private const val FIFA = "https://api.fifa.com/api/v3"
+    internal const val ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer"
+    internal const val FIFA = "https://api.fifa.com/api/v3"
     private const val HOUR = 3_600_000L
     const val DAYS_AHEAD = 7L
 
@@ -361,7 +368,7 @@ object MatchRepo {
         setRequestProperty("User-Agent", "nightshore-widgets")
     }
 
-    private fun <T> get(url: String, body: (java.io.InputStream) -> T): T {
+    internal fun <T> get(url: String, body: (java.io.InputStream) -> T): T {
         val c = open(url)
         try {
             if (c.responseCode != 200) error("HTTP ${c.responseCode} from ${c.url.host}")
@@ -412,15 +419,15 @@ object MatchRepo {
         "records", "tickets", "format", "situation", "playByPlayAthletes", "form",
     )
 
-    private fun tree(r: JsonReader): Any? = when (r.peek()) {
+    internal fun tree(r: JsonReader, noise: Set<String> = NOISE): Any? = when (r.peek()) {
         JsonToken.BEGIN_OBJECT -> JSONObject().also { o ->
             r.beginObject()
-            while (r.hasNext()) { val k = r.nextName(); if (k in NOISE) r.skipValue() else o.put(k, tree(r)) }
+            while (r.hasNext()) { val k = r.nextName(); if (k in noise) r.skipValue() else o.put(k, tree(r, noise)) }
             r.endObject()
         }
         JsonToken.BEGIN_ARRAY -> JSONArray().also { a ->
             r.beginArray()
-            while (r.hasNext()) a.put(tree(r))
+            while (r.hasNext()) a.put(tree(r, noise))
             r.endArray()
         }
         JsonToken.BOOLEAN -> r.nextBoolean()
@@ -456,8 +463,8 @@ object MatchRepo {
                 if (!g.optBoolean("scoringPlay") || g.optBoolean("shootout")) continue
                 val who = g.optJSONArray("athletesInvolved")?.optJSONObject(0)?.optString("shortName").orEmpty()
                 val extra = if (g.optBoolean("ownGoal")) " (og)" else if (g.optBoolean("penaltyKick")) " (pen)" else ""
-                val minute = g.optJSONObject("clock")?.optString("displayValue").orEmpty()
-                goals += Goal(g.optJSONObject("team")?.optString("id") == h.optString("id"), "$who $minute$extra".trim())
+                val minute = MatchDetails.minute(g.optJSONObject("clock")?.optString("displayValue").orEmpty())
+                goals += Goal(g.optJSONObject("team")?.optString("id") == h.optString("id"), who, minute, extra)
             }
         }
         // "FIFA World Cup, Quarterfinals", "CAF Champions League, 2026-27 CAF Champions League - Group B", or just the name.
@@ -541,9 +548,22 @@ object MatchRepo {
         }.onFailure { Log.w(TAG, "FIFA fetch failed for ${c.name}: $it") }
         if (fresh.isEmpty()) return false
         // Inside the refetched span the new answer is the whole truth, so a rearranged match leaves its old slot.
-        val old = read(f).filter { it.at > now - 48 * HOUR && !(it.comp.id in fresh && it.at in from until to) }
-        write(f, (old + fresh.values.flatten()).distinctBy { it.id })
+        val (replaced, old) = read(f).filter { it.at > now - 48 * HOUR }.partition { it.comp.id in fresh && it.at in from until to }
+        write(f, (old + withScorers(fresh.values.flatten(), replaced, now)).distinctBy { it.id })
         return true
+    }
+
+    /** The fixture list has no scorers. They are looked up when the score has changed, for the latest matches only. */
+    private fun withScorers(matches: List<Match>, before: List<Match>, now: Long): List<Match> {
+        val known = before.associateBy { it.id }
+        val missing = matches.filter { it.homeScore + it.awayScore > 0 && now - it.at < 30 * HOUR && (it.state == MatchState.LIVE || it.state == MatchState.POST) }
+            .filter { m -> known[m.id]?.let { it.goals.count { g -> g.home } == m.homeScore && it.goals.count { g -> !g.home } == m.awayScore } != true }
+            .sortedByDescending { it.at }.take(6).map { it.id }.toSet()
+        return matches.map { m ->
+            val old = known[m.id]?.goals.orEmpty()
+            val goals = if (m.id !in missing) old else runCatching { MatchDetails.fifaGoals(m.id) }.onFailure { Log.w(TAG, "scorers failed: $it") }.getOrDefault(old)
+            if (goals.isEmpty()) m else m.withGoals(goals)
+        }
     }
 
     private fun fifa(comp: Comp, m: JSONObject): Match? = runCatching {
@@ -591,7 +611,7 @@ object MatchRepo {
             JSONObject().put("i", m.id).put("c", m.comp.id).put("g", m.stage).put("t", m.at).put("k", m.timeKnown)
                 .put("h", m.home.json()).put("a", m.away.json()).put("hs", m.homeScore).put("as", m.awayScore)
                 .put("s", m.state.name).put("m", m.clock).put("p", m.pens).put("v", m.venue)
-                .put("e", JSONArray().also { g -> m.goals.forEach { g.put(JSONArray().put(it.home).put(it.text)) } }),
+                .put("e", JSONArray().also { g -> m.goals.forEach { g.put(JSONArray().put(it.home).put(it.who).put(it.minute).put(it.note)) } }),
         )
         val tmp = File(f.path + ".tmp")
         tmp.writeText(arr.toString())
@@ -609,7 +629,7 @@ object MatchRepo {
             Match(
                 o.getString("i"), comp, o.getString("g"), o.getLong("t"), o.getBoolean("k"), o.getJSONArray("h").side(), o.getJSONArray("a").side(),
                 o.getInt("hs"), o.getInt("as"), MatchState.valueOf(o.getString("s")), o.getString("m"), o.getString("p"), o.getString("v"),
-                (0 until e.length()).map { k -> e.getJSONArray(k).let { Goal(it.getBoolean(0), it.getString(1)) } },
+                (0 until e.length()).map { k -> e.getJSONArray(k).let { Goal(it.getBoolean(0), it.getString(1), it.optString(2), it.optString(3)) } },
             )
         }
     }.onFailure { Log.w(TAG, "unreadable ${f.name}: $it") }.getOrDefault(emptyList())
@@ -735,6 +755,14 @@ object TeamColors {
         return colors.firstOrNull { brightest(it) > 0x46 } ?: NEUTRAL
     }
 
+    /** The colours of both teams, told apart: when they are too alike, the away team is shown in white. */
+    fun pair(ctx: Context, home: Side, away: Side): Pair<Int, Int> {
+        val h = of(ctx, home)
+        val a = of(ctx, away)
+        fun apart(x: Int, y: Int) = listOf(16, 8, 0).sumOf { s -> kotlin.math.abs((x shr s and 255) - (y shr s and 255)) } > 130
+        return h to listOf(a, 0xFFF1F4F9.toInt(), 0xFF8FA3BF.toInt()).first { apart(h, it) || it == 0xFF8FA3BF.toInt() }
+    }
+
     fun of(ctx: Context, side: Side): Int {
         if (side.tint != 0) return readable(side.tint)
         fromBadge.get(side.id)?.let { return it }
@@ -788,14 +816,42 @@ object MatchDemo {
     fun matches(now: Long): List<Match> {
         next = 0
         val h = 3_600_000L
-        fun m(i: Int, comp: String, stage: String, at: Long, a: String, b: String, s: MatchState, x: Int = 0, y: Int = 0, clock: String = "") =
-            Match("demo$i", Football.comp(comp)!!, stage, at, true, side(a), side(b), x, y, s, clock, "", "National Stadium", emptyList())
+        fun m(i: Int, comp: String, stage: String, at: Long, a: String, b: String, s: MatchState, x: Int = 0, y: Int = 0, clock: String = "", goals: List<Goal> = emptyList()) =
+            Match("demo$i", Football.comp(comp)!!, stage, at, true, side(a), side(b), x, y, s, clock, "", "National Stadium", goals)
         return listOf(
-            m(1, "775", "Final", now - h, "Northside", "Riverton", MatchState.LIVE, 2, 1, "67'"),
+            m(1, "775", "Final", now - h, "Northside", "Riverton", MatchState.LIVE, 2, 1, "67'",
+                listOf(Goal(true, "L. Hart", "18'"), Goal(false, "T. Quill", "41'"), Goal(true, "L. Hart", "59'", " (pen)"))),
             m(2, "776", "Semifinals", now + 2 * h, "Harbour", "Old Town", MatchState.PRE),
             m(3, "606", "Quarterfinals", now + 24 * h, "Eastland", "Westmark", MatchState.PRE),
             m(4, "775", "Quarterfinals", now + 25 * h, "Lakeside", "Union City", MatchState.PRE),
             m(5, "606", "Semifinals", now + 48 * h, "Norvania", "Sudland", MatchState.PRE),
+        )
+    }
+
+    /** The first match in full. */
+    fun detail(): MatchDetail {
+        fun p(n: Int, name: String, goals: Int = 0, card: EventKind? = null, on: String = "", off: String = "") = Player("$n", name, goals, 0, card, on, off)
+        val home = Lineup("4-2-3-1", "A. Rowe", listOf(
+            listOf(p(1, "J. Vale")), listOf(p(3, "D. Marsh"), p(5, "K. Stone"), p(4, "O. Reed", card = EventKind.YELLOW), p(2, "F. Lane")),
+            listOf(p(8, "R. Holt"), p(6, "M. Frost")), listOf(p(11, "S. Beck", off = "62'"), p(10, "N. Ashe"), p(7, "E. Cole")), listOf(p(9, "L. Hart", goals = 2)),
+        ), listOf(p(17, "C. Penn", on = "62'"), p(12, "B. Moss"), p(14, "H. Dale"), p(19, "W. Finch"), p(21, "I. Croft")))
+        val away = Lineup("4-3-3", "P. Lund", listOf(
+            listOf(p(1, "G. Wolfe")), listOf(p(3, "V. Snow"), p(6, "Z. Kerr"), p(5, "Y. Brook"), p(2, "U. Nash", card = EventKind.YELLOW)),
+            listOf(p(8, "Q. Shaw"), p(4, "X. Bright"), p(10, "A. Thorne", off = "55'")), listOf(p(11, "J. Pike"), p(9, "T. Quill", goals = 1), p(7, "D. Swift")),
+        ), listOf(p(20, "R. Lake", on = "55'"), p(13, "M. Hale"), p(15, "S. Ford"), p(18, "E. Wren"), p(22, "K. Birch")))
+        return MatchDetail(
+            listOf(
+                MatchEvent(EventKind.GOAL, true, 1, "18'", "L. Hart", "N. Ashe"), MatchEvent(EventKind.YELLOW, false, 1, "27'", "U. Nash"),
+                MatchEvent(EventKind.GOAL, false, 1, "41'", "T. Quill", "J. Pike"), MatchEvent(EventKind.YELLOW, true, 2, "52'", "O. Reed"),
+                MatchEvent(EventKind.SUB, false, 2, "55'", "R. Lake", "A. Thorne"), MatchEvent(EventKind.PENALTY, true, 2, "59'", "L. Hart"),
+                MatchEvent(EventKind.SUB, true, 2, "62'", "C. Penn", "S. Beck"),
+            ),
+            home, away,
+            listOf(
+                Stat("Possession", 54f, 46f, percent = true), Stat("Shots", 13f, 9f), Stat("Shots on target", 6f, 3f), Stat("Corners", 5f, 4f), Stat("Passes", 412f, 351f),
+                Stat("Pass accuracy", 87f, 82f, percent = true), Stat("Saves", 2f, 4f), Stat("Fouls", 7f, 10f), Stat("Offsides", 1f, 3f), Stat("Yellow cards", 1f, 1f),
+            ),
+            referee = "C. Whitlock",
         )
     }
 }

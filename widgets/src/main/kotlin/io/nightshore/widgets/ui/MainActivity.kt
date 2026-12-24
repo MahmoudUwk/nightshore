@@ -1286,7 +1286,7 @@ internal fun Label(text: String) {
 }
 
 @Composable
-private fun Segmented(options: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit) {
+internal fun Segmented(options: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().dimUnless(enabled).clip(RoundedCornerShape(14.dp)).background(Ui.night).padding(3.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected

@@ -1,0 +1,2 @@
+- Tap a match to open it: goals and assists, cards, substitutions, line-ups on a pitch, stats, and recent form before kick-off.
+- The Matches widget shows who scored and when.

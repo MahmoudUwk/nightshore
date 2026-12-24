@@ -7,7 +7,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,6 +51,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +79,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.nightshore.widgets.data.Badges
 import io.nightshore.widgets.data.Football
 import io.nightshore.widgets.data.Match
+import io.nightshore.widgets.data.MatchDemo
 import io.nightshore.widgets.data.MatchRepo
 import io.nightshore.widgets.data.MatchState
 import io.nightshore.widgets.data.Side
@@ -85,17 +94,21 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Every match of a day: the big games first, then the rest by competition. Yesterday to a week ahead. */
+/**
+ * Every match of a day: the big games first, then the rest by competition. Yesterday to a week ahead. Tapping one opens
+ * its page, and so does tapping it on the widget.
+ */
 class MatchesActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         io.nightshore.widgets.render.Ink.load(this)
-        setContent { MatchesSheet(onDismiss = { finish() }) }
+        setContent { MatchesSheet(intent.data?.getQueryParameter("id"), onDismiss = { finish() }) }
     }
 
     companion object {
-        fun intent(ctx: Context): Intent = Intent(ctx, MatchesActivity::class.java).setData(Uri.parse("nightshore://matches"))
+        fun intent(ctx: Context, id: String? = null): Intent =
+            Intent(ctx, MatchesActivity::class.java).setData(Uri.parse("nightshore://matches" + (id?.let { "?id=" + Uri.encode(it) } ?: "")))
     }
 }
 
@@ -108,7 +121,7 @@ private fun sectionsOf(day: List<Match>, taste: Taste): List<Section> {
 }
 
 @Composable
-private fun MatchesSheet(onDismiss: () -> Unit) {
+private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
@@ -120,7 +133,9 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var badgeRev by remember { mutableIntStateOf(0) }
-    var open by remember { mutableStateOf<String?>(null) }
+    var open by rememberSaveable { mutableStateOf(openId) }
+    // Kept while its page slides away, and if the match drops out of the list, for example when VIP is switched.
+    var page by remember { mutableStateOf<Match?>(null) }
     val today = fmt.date(now)
     var day by remember { mutableStateOf(today) }
 
@@ -156,6 +171,9 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
     val shown = remember(all, day) { all.filter { fmt.date(it.at) == day } }
     val sections = remember(shown, taste) { sectionsOf(shown, taste) }
     LaunchedEffect(shown) { if (Badges.ensure(ctx, shown.flatMap { listOf(it.home, it.away) })) badgeRev++ }
+    remember(open, all) { open?.let { id -> all.firstOrNull { it.id == id } ?: if (id.startsWith("demo")) MatchDemo.matches(now).firstOrNull { it.id == id } else null } }?.let { page = it }
+    LaunchedEffect(page?.id) { page?.let { if (Badges.ensure(ctx, listOf(it.home, it.away))) badgeRev++ } }
+    BackHandler(enabled = open != null) { open = null }
     val list = rememberLazyListState()
     LaunchedEffect(day) { list.scrollToItem(0) }
 
@@ -175,67 +193,82 @@ private fun MatchesSheet(onDismiss: () -> Unit) {
         ) {
             Spacer(Modifier.height(10.dp))
             Box(Modifier.size(38.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Ui.accent.copy(alpha = 0.35f)))
-            Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Matches", color = Ui.text, fontSize = 26.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
-                    Text(
-                        when {
-                            refreshing -> "Checking scores\u2026"
-                            failed -> "Couldn\u2019t reach the scores. Showing the last copy."
-                            fetchedAt == 0L -> "Nothing loaded yet"
-                            else -> "Updated ${fmt.time(fetchedAt)}"
-                        },
-                        color = if (failed) Ui.cream else Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter,
-                    )
-                }
-                if (taste.vipMatters) {
-                    Chip("VIP", selected = taste.vip) {
-                        Taste.setVip(ctx, !taste.vip)
-                        taste = Taste.load(ctx)
-                        all = MatchRepo.load(ctx, taste)
-                        Refresher.scope.launch { Refresher.matchesChanged(ctx.applicationContext, refetch = false) }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                }
-                RefreshButton(refreshing, onClick = { scope.launch { refresh(force = true) } })
-            }
-            LazyRow(
-                Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                state = rememberLazyListState(initialFirstVisibleItemIndex = 1),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items((-1L..MatchRepo.DAYS_AHEAD).map { today.plusDays(it) }) { d -> DayChip(d, today, selected = d == day) { day = d; open = null } }
-            }
-            LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-                if (sections.isEmpty()) item {
-                    Text(
-                        when {
-                            refreshing && all.isEmpty() -> "Loading matches\u2026"
-                            taste.vip -> "No big games on this day. VIP is hiding favourites and regional competitions."
-                            else -> "No matches from your teams and competitions on this day."
-                        },
-                        color = Ui.text2, fontSize = 14.sp, fontFamily = Ui.inter, textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp, start = 24.dp, end = 24.dp),
-                    )
-                }
-                for (s in sections) {
-                    item(key = "s-${s.title}") {
-                        Text(
-                            s.title, color = if (s.mixed) Ui.cream else Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
-                            modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp),
-                        )
-                    }
-                    items(s.matches, key = { it.id }) { m ->
-                        MatchCard(m, s.mixed, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev, open = open == m.id) { open = if (open == m.id) null else m.id }
-                    }
-                }
-                item(key = "choose") {
-                    Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
-                        SubtleAction("Choose teams and competitions") {
-                            ctx.startActivity(Intent(ctx, MainActivity::class.java).setData(Uri.parse("nightshore://settings?focus=matches")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // The list slides away to the left as a match comes in from the right, and back again.
+            AnimatedContent(
+                targetState = open != null && page != null,
+                transitionSpec = {
+                    val dir = if (targetState) 1 else -1
+                    (slideInHorizontally(tween(300)) { it / 3 * dir } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(tween(240)) { -it / 3 * dir } + fadeOut(tween(160)))
+                },
+                label = "match",
+                modifier = Modifier.fillMaxSize(),
+            ) { opened ->
+                if (opened) page?.let { MatchPage(it, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev, onBack = { open = null }) }
+                else Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Matches", color = Ui.text, fontSize = 26.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
+                                Text(
+                                    when {
+                                        refreshing -> "Checking scores\u2026"
+                                        failed -> "Couldn\u2019t reach the scores. Showing the last copy."
+                                        fetchedAt == 0L -> "Nothing loaded yet"
+                                        else -> "Updated ${fmt.time(fetchedAt)}"
+                                    },
+                                    color = if (failed) Ui.cream else Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter,
+                                )
+                            }
+                            if (taste.vipMatters) {
+                                Chip("VIP", selected = taste.vip) {
+                                    Taste.setVip(ctx, !taste.vip)
+                                    taste = Taste.load(ctx)
+                                    all = MatchRepo.load(ctx, taste)
+                                    Refresher.scope.launch { Refresher.matchesChanged(ctx.applicationContext, refetch = false) }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            RefreshButton(refreshing, onClick = { scope.launch { refresh(force = true) } })
                         }
-                    }
+                        LazyRow(
+                            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            state = rememberLazyListState(initialFirstVisibleItemIndex = 1),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items((-1L..MatchRepo.DAYS_AHEAD).map { today.plusDays(it) }) { d -> DayChip(d, today, selected = d == day) { day = d } }
+                        }
+                        LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                            if (sections.isEmpty()) item {
+                                Text(
+                                    when {
+                                        refreshing && all.isEmpty() -> "Loading matches\u2026"
+                                        taste.vip -> "No big games on this day. VIP is hiding favourites and regional competitions."
+                                        else -> "No matches from your teams and competitions on this day."
+                                    },
+                                    color = Ui.text2, fontSize = 14.sp, fontFamily = Ui.inter, textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp, start = 24.dp, end = 24.dp),
+                                )
+                            }
+                            for (s in sections) {
+                                item(key = "s-${s.title}") {
+                                    Text(
+                                        s.title, color = if (s.mixed) Ui.cream else Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                                        modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp),
+                                    )
+                                }
+                                items(s.matches, key = { it.id }) { m ->
+                                    MatchCard(m, s.mixed, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev) { open = m.id }
+                                }
+                            }
+                            item(key = "choose") {
+                                Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
+                                    SubtleAction("Choose teams and competitions") {
+                                        ctx.startActivity(Intent(ctx, MainActivity::class.java).setData(Uri.parse("nightshore://settings?focus=matches")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -263,9 +296,9 @@ private fun DayChip(d: LocalDate, today: LocalDate, selected: Boolean, onClick: 
     ) { Text(label, color = if (selected) Ui.accent else Ui.text2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter) }
 }
 
-/** The two teams with the time or score between them. Tapping unfolds the scorers and the ground. */
+/** The two teams with the time or score between them, and the scorers below. */
 @Composable
-private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, open: Boolean, onClick: () -> Unit) {
+private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val on = m.running(now)
     val fade = if (m.over(now)) 0.55f else 1f
@@ -287,16 +320,17 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
                 drawRect(awayInk, topLeft = Offset(size.width - band, 0f), size = Size(band, size.height))
             }
             .border(1.dp, if (on) Ui.cream.copy(alpha = 0.45f) else Ui.accent.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
-            .clickable(role = Role.Button, onClickLabel = if (open) "Hide details" else "Show details", onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "Open match", onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Team(m.home, home = true, badgeRev, Modifier.weight(1f))
             Column(Modifier.width(74.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    MatchRender.centre(m, now, fmt), color = if (on) Ui.cream else Ui.text, fontSize = if (score) 18.sp else 14.sp,
-                    fontWeight = FontWeight.SemiBold, style = Ui.tnum, maxLines = 1,
+                BasicText(
+                    MatchRender.centre(m, now, fmt), maxLines = 1, softWrap = false,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = if (score) 18.sp else 14.sp, stepSize = 0.5.sp),
+                    style = Ui.tnum.copy(color = if (on) Ui.cream else Ui.text, fontWeight = FontWeight.SemiBold),
                 )
                 if (status.isNotEmpty()) Text(status, color = if (on) Ui.cream else Ui.text2, fontSize = 11.sp, fontFamily = Ui.inter, maxLines = 1)
             }
@@ -306,23 +340,10 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
         if (caption.isNotEmpty()) Text(
             caption, color = Ui.text2, fontSize = 11.sp, fontFamily = Ui.inter, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp),
         )
-        AnimatedVisibility(open) {
-            Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (m.goals.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    for (home in listOf(true, false)) Column(Modifier.weight(1f)) {
-                        m.goals.filter { it.home == home }.forEach { g ->
-                            Text(
-                                g.text, color = Ui.text, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter,
-                                textAlign = if (home) TextAlign.End else TextAlign.Start, modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-                val facts = listOf(fmt.takeIf { score && m.timeKnown }?.let { "Kick-off ${it.time(m.at)}" }.orEmpty(), m.venue).filter { it.isNotEmpty() }
-                Text(
-                    facts.joinToString(" \u00B7 ").ifEmpty { "No more details yet." }, color = Ui.text2, fontSize = 12.sp,
-                    fontFamily = Ui.inter, textAlign = TextAlign.Center,
-                )
+        if (m.goals.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            for (home in listOf(true, false)) {
+                Column(Modifier.weight(1f)) { m.scorers(home).forEach { ScorerLine(it, home, 12f) } }
+                if (home) Ball(Modifier.padding(top = 3.dp).size(11.dp))
             }
         }
     }
@@ -330,17 +351,8 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
 
 @Composable
 private fun Team(s: Side, home: Boolean, badgeRev: Int, modifier: Modifier) {
-    val ctx = LocalContext.current
-    val badge = remember(s.id, badgeRev) { Badges.get(ctx, s)?.asImageBitmap() }
-    @Composable
-    fun Crest() {
-        if (badge != null) Image(badge, contentDescription = null, modifier = Modifier.size(26.dp))
-        else Box(Modifier.size(26.dp).clip(CircleShape).background(Ui.accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-            Text(MatchRender.initials(s.short), color = Ui.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
-        }
-    }
     Row(modifier.semantics(mergeDescendants = true) { contentDescription = s.name }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!home) Crest()
+        if (!home) Crest(s, 26, badgeRev)
         // One word stays on one line and shrinks to fit; only a space may break.
         val oneWord = ' ' !in s.short
         BasicText(
@@ -349,6 +361,17 @@ private fun Team(s: Side, home: Boolean, badgeRev: Int, modifier: Modifier) {
             style = TextStyle(color = Ui.text, fontWeight = FontWeight.Medium, fontFamily = Ui.inter, textAlign = if (home) TextAlign.End else TextAlign.Start),
             modifier = Modifier.weight(1f),
         )
-        if (home) Crest()
+        if (home) Crest(s, 26, badgeRev)
+    }
+}
+
+/** The team's badge, or a disc with its initials. */
+@Composable
+internal fun Crest(s: Side, size: Int, badgeRev: Int) {
+    val ctx = LocalContext.current
+    val badge = remember(s.id, badgeRev) { Badges.get(ctx, s)?.asImageBitmap() }
+    if (badge != null) Image(badge, contentDescription = null, modifier = Modifier.size(size.dp))
+    else Box(Modifier.size(size.dp).clip(CircleShape).background(Ui.accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+        Text(MatchRender.initials(s.short), color = Ui.accent, fontSize = (size * 0.4f).sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
     }
 }
