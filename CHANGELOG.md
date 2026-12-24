@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (2026-12-23)
+## 0.4.0 (2026-12-24)
 - **Live wallpapers play back and forth**: the video runs forward, then backward, so the loop never jumps. The backward half is made once on your phone when you choose or download a video, which takes from a few seconds to a couple of minutes for a long one, and playing it afterwards is ordinary video playback. Switch it off under **Settings → Wallpaper** for videos that already loop well. For a video saved before this version, switch it on there.
 - **Wallpaper speed**: 0.5×, 0.8×, 1×, 1.5× or 2×. Where the video's own frames would come too rarely or unevenly, the phone draws the moments in between by following the motion, so slow motion glides. This is also done once, when you pick the speed.
 - HDR videos (HLG and HDR10) keep their brightness and colours when they are prepared this way.

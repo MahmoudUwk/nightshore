@@ -4,7 +4,7 @@
 [![Android 12+](https://img.shields.io/badge/Android-12%2B-ead9b5?style=flat-square)](widgets/build.gradle.kts)
 [![Download](https://img.shields.io/badge/download-latest%20APK-a8c7fa?style=flat-square)](https://github.com/MahmoudUwk/nightshore/releases/latest)
 
-Lightweight, standalone Android home-screen widgets with dynamic Material You colors. ~4.6 MB, no computer or ADB needed.
+Lightweight, standalone Android home-screen widgets with dynamic Material You colors. ~5 MB, no computer or ADB needed.
 
 <p align="center">
   <img src="screenshots/showcase.png" alt="Nightshore widgets" width="100%" />
