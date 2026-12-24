@@ -148,17 +148,26 @@ object WallpaperHelper {
         }
     }
 
-    private suspend fun make(ctx: Context): Result<Unit> {
-        val sp = Prefs(ctx).sp
+    private class Plan(val file: File, val bothWays: Boolean, val speed: Float, val fps: Float?)
+
+    /** What the settings ask to be made of the saved video, or null if it will do as it is. */
+    private fun plan(ctx: Context): Plan? {
         val bothWays = bothWays(ctx)
         val fps = smoothFps(ownFps(ctx), speed(ctx))
+        if (!hasVideo(ctx) || Prefs(ctx).sp.contains("wp_failed") || (!bothWays && fps == null)) return null
         val speed = if (fps == null) 1f else speed(ctx)
-        val target = File(dir(ctx), "${if (bothWays) "both" else "forward"}_${speed}_${fps ?: ownFps(ctx)}.mp4")
-        if (!hasVideo(ctx) || target.exists() || (!bothWays && fps == null)) {
-            tidy(ctx, keep = target)
+        return Plan(File(dir(ctx), "${if (bothWays) "both" else "forward"}_${speed}_${fps ?: ownFps(ctx)}.mp4"), bothWays, speed, fps)
+    }
+
+    /** False if [prepare] was cut short, for example because the app was closed. */
+    fun isReady(ctx: Context): Boolean = plan(ctx)?.file?.exists() != false
+
+    private suspend fun make(ctx: Context): Result<Unit> {
+        val plan = plan(ctx)
+        if (plan == null || plan.file.exists()) {
+            tidy(ctx, keep = plan?.file)
             return Result.success(Unit)
         }
-        if (sp.contains("wp_failed")) return Result.success(Unit)
         val tmp = File(dir(ctx), "making.tmp")
         val running = currentCoroutineContext()
         _preparing.value = 0f
@@ -168,22 +177,34 @@ object WallpaperHelper {
             VideoPrep(screen) {
                 running.ensureActive()
                 _preparing.value = it
-            }.write(videoFile(ctx), tmp, bothWays, speed, fps)
-            if (!tmp.renameTo(target)) VideoPrep.fail("Couldn\u2019t save the video.")
-            tidy(ctx, keep = target)
+            }.write(videoFile(ctx), tmp, plan.bothWays, plan.speed, plan.fps)
+            if (!tmp.renameTo(plan.file)) VideoPrep.fail("Couldn\u2019t save the video.")
+            tidy(ctx, keep = plan.file)
             return Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
             Log.w(TAG, "could not prepare the video", t)
-            sp.edit().putBoolean("wp_failed", true).apply()
+            Prefs(ctx).sp.edit().putBoolean("wp_failed", true).apply()
             tidy(ctx)
             val why = (t as? VideoPrep.Unplayable)?.message ?: "This video can\u2019t be prepared on this phone."
-            return Result.failure(VideoPrep.Unplayable(why + if (bothWays) " It loops forward only." else " It may look uneven at this speed."))
+            return Result.failure(VideoPrep.Unplayable(why + if (plan.bothWays) " It loops forward only." else " It may look uneven at this speed."))
         } finally {
             tmp.delete()
             _preparing.value = null
         }
+    }
+
+    /** Goes by the type Android gives the file, or by what is inside if it gives none. */
+    fun isVideo(ctx: Context, uri: Uri): Boolean {
+        val type = ctx.contentResolver.getType(uri).orEmpty()
+        return if (type.startsWith("video/") || type.startsWith("image/")) type.startsWith("video/")
+        else runCatching {
+            MediaMetadataRetriever().use {
+                it.setDataSource(ctx, uri)
+                it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+            }
+        }.getOrDefault(false)
     }
 
     /** Decodes and scales a picked image safely, then applies it to Home, Lock, or both. */

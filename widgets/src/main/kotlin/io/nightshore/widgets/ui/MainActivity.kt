@@ -78,9 +78,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -288,7 +290,8 @@ private fun NightshoreAppScreen(openLocationToken: Int, openMatchesToken: Int) {
     val prefs = remember { Prefs(ctx) }
     val scope = rememberCoroutineScope()
     var rev by remember { mutableIntStateOf(0) }
-    var tab by remember { mutableStateOf(if (openLocationToken > 0) AppTab.SETTINGS else AppTab.WIDGETS) }
+    // Saved because setting a wallpaper changes the system colours, which restarts this screen.
+    var tab by rememberSaveable { mutableStateOf(if (openLocationToken > 0) AppTab.SETTINGS else AppTab.WIDGETS) }
     var selected by remember { mutableStateOf(ENTRIES.first()) }
     var locStatus by remember { mutableStateOf("") }
     var zonePicker by remember { mutableStateOf<ZonePickerTarget?>(null) }
@@ -1001,7 +1004,7 @@ private fun TimeZonePickerDialog(
 private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var targetIdx by remember { mutableIntStateOf(2) }
+    var image by rememberSaveable { mutableStateOf<Uri?>(null) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -1012,7 +1015,8 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
     val activeLive = remember(rev) { WallpaperManager.getInstance(ctx).wallpaperInfo?.packageName == ctx.packageName }
     val preparing by WallpaperHelper.preparing.collectAsState()
     val working = busy || preparing != null
-    val bothWays = remember(rev) { WallpaperHelper.bothWays(ctx) }
+    val bothWays = remember(rev, preparing == null) { WallpaperHelper.bothWays(ctx) }
+    val ready = remember(rev, preparing == null) { WallpaperHelper.isReady(ctx) }
     val speed = remember(rev) { WallpaperHelper.speed(ctx) }
     val view = LocalView.current
     DisposableEffect(preparing != null) {
@@ -1044,37 +1048,33 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         openLivePicker()
     }
 
-    // Picks up where it left off if the app was closed halfway through.
-    LaunchedEffect(Unit) { prepare() }
-
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
-        status = "Applying image\u2026"
-        val flags = when (targetIdx) {
-            0 -> WallpaperManager.FLAG_SYSTEM
-            1 -> WallpaperManager.FLAG_LOCK
-            else -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
-        }
+        status = ""
         scope.launch {
-            val res = withContext(Dispatchers.IO) { WallpaperHelper.setImage(ctx, uri, flags) }
+            if (withContext(Dispatchers.IO) { WallpaperHelper.isVideo(ctx, uri) }) {
+                status = "Reading the video\u2026"
+                withContext(Dispatchers.IO) { WallpaperHelper.importVideo(ctx, uri) }.fold(
+                    onSuccess = { finishVideo() },
+                    onFailure = { status = it.message ?: "Couldn\u2019t use this video." },
+                )
+            } else image = uri
             busy = false
-            status = res.fold(onSuccess = { "Wallpaper updated." }, onFailure = { it.message ?: "Couldn\u2019t set image." })
-            onChanged()
         }
     }
 
-    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        status = "Preparing silent video\u2026"
-        scope.launch {
-            val res = withContext(Dispatchers.IO) { WallpaperHelper.importVideo(ctx, uri) }
-            res.fold(
-                onSuccess = { finishVideo() },
-                onFailure = { status = it.message ?: "Couldn\u2019t use video." },
-            )
-            busy = false
+    image?.let { uri ->
+        ImageTargetDialog(onDismiss = { image = null }) { flags ->
+            image = null
+            busy = true
+            status = "Setting the image\u2026"
+            scope.launch {
+                val res = withContext(Dispatchers.IO) { WallpaperHelper.setImage(ctx, uri, flags) }
+                busy = false
+                status = res.fold(onSuccess = { "Wallpaper updated." }, onFailure = { it.message ?: "Couldn\u2019t set this image." })
+                onChanged()
+            }
         }
     }
 
@@ -1096,55 +1096,62 @@ private fun WallpaperCard(rev: Int, prefs: Prefs, onChanged: () -> Unit) {
         }
 
         Spacer(Modifier.height(2.dp))
-        Label("Image")
-        Segmented(listOf("Home", "Lock", "Both"), targetIdx) { targetIdx = it }
-        SecondaryPill("Choose image") {
-            if (!working) pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        Label("From your phone")
+        SecondaryPill("Choose image or video", enabled = !working) {
+            pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
         }
+        if (status.isNotEmpty()) Text(status, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
 
-        Spacer(Modifier.height(2.dp))
-        Label("Silent video")
         if (hasVideo) {
+            Spacer(Modifier.height(2.dp))
+            Label("Saved video")
             Text(
-                preparing?.let { "Preparing ${(it * 100).toInt()}%" } ?: (if (activeLive) "Active \u00B7 " else "") + summary.ifBlank { "Video ready" },
+                (if (activeLive) "Active \u00B7 " else "") + summary.ifBlank { "Video ready" },
                 color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter,
             )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) {
-                SecondaryPill(if (hasVideo) "Replace video" else "Choose video") {
-                    if (!working) pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                }
-            }
-            if (hasVideo) {
-                Box(Modifier.weight(1f)) {
-                    PrimaryPill("Apply") { openLivePicker() }
-                }
-            }
-        }
-        if (hasVideo) {
-            ToggleRow("Play back and forth", "Forward, then backward, so the loop never jumps.", bothWays) { on ->
-                if (busy) return@ToggleRow
+            ToggleRow("Play back and forth", "Forward, then backward, so the loop never jumps.", bothWays, enabled = !busy) { on ->
                 WallpaperHelper.setBothWays(ctx, on)
                 onChanged()
                 scope.launch { prepare() }
             }
             Label("Speed")
-            Segmented(WallpaperHelper.SPEEDS.map { "${it.toString().removeSuffix(".0")}\u00D7" }, WallpaperHelper.SPEEDS.indexOf(speed)) {
-                if (busy) return@Segmented
+            Segmented(WallpaperHelper.SPEEDS.map { "${it.toString().removeSuffix(".0")}\u00D7" }, WallpaperHelper.SPEEDS.indexOf(speed), enabled = !busy) {
                 WallpaperHelper.setSpeed(ctx, WallpaperHelper.SPEEDS[it])
                 onChanged()
                 scope.launch { prepare() }
             }
             if (playNote.isNotEmpty()) Text(playNote, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
-            SubtleAction("Remove saved video") {
-                if (working) return@SubtleAction
+            else if (!ready && !working) Text("Not finished preparing. Tap Apply to continue.", color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
+            PrimaryPill(preparing?.let { "Preparing ${(it * 100).toInt()}%" } ?: "Apply", enabled = !working) {
+                scope.launch {
+                    if (!ready) prepare()
+                    openLivePicker()
+                }
+            }
+            SubtleAction("Remove saved video", enabled = !working) {
                 WallpaperHelper.clearVideo(ctx)
                 status = "Video removed."
                 onChanged()
             }
         }
-        if (status.isNotEmpty()) Text(status, color = Ui.cream, fontSize = 12.sp, fontFamily = Ui.inter)
+    }
+}
+
+/** Where a picture goes. For a live wallpaper, Android asks this itself. */
+@Composable
+private fun ImageTargetDialog(onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Ui.sheet).border(1.dp, Ui.border, RoundedCornerShape(26.dp)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Set this image on", color = Ui.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
+            Spacer(Modifier.height(2.dp))
+            SecondaryPill("Home screen") { onPick(WallpaperManager.FLAG_SYSTEM) }
+            SecondaryPill("Lock screen") { onPick(WallpaperManager.FLAG_LOCK) }
+            SecondaryPill("Both") { onPick(WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK) }
+            SubtleAction("Cancel", onClick = onDismiss)
+        }
     }
 }
 
@@ -1279,8 +1286,8 @@ internal fun Label(text: String) {
 }
 
 @Composable
-private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ui.night).padding(3.dp)) {
+private fun Segmented(options: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().dimUnless(enabled).clip(RoundedCornerShape(14.dp)).background(Ui.night).padding(3.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
             val fill by animateColorAsState(if (on) Ui.surface else Color.Transparent, tween(180), label = "segment")
@@ -1291,7 +1298,7 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
                     .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(fill)
-                    .selectable(selected = on, role = Role.RadioButton) { onSelect(i) }
+                    .selectable(selected = on, enabled = enabled, role = Role.RadioButton) { onSelect(i) }
                     .padding(horizontal = 6.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1304,9 +1311,9 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
 }
 
 @Composable
-internal fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(title: String, sub: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        Modifier.fillMaxWidth().dimUnless(enabled).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -1338,43 +1345,48 @@ internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     ) { Text(label, color = ink, fontSize = 13.sp, fontFamily = Ui.inter, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) }
 }
 
+private fun Modifier.dimUnless(enabled: Boolean) = if (enabled) this else alpha(0.4f)
+
 @Composable
-private fun PrimaryPill(label: String, onClick: () -> Unit) {
+private fun PrimaryPill(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
+            .dimUnless(enabled)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50))
             .background(Ui.accent)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = Ui.night, fontSize = 14.sp, fontFamily = Ui.inter, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable
-internal fun SecondaryPill(label: String, onClick: () -> Unit) {
+internal fun SecondaryPill(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
+            .dimUnless(enabled)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50))
             .background(Ui.accent.copy(alpha = 0.12f))
             .border(1.dp, Ui.accent.copy(alpha = 0.35f), RoundedCornerShape(50))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = Ui.accent, fontSize = 13.5.sp, fontFamily = Ui.inter, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable
-internal fun SubtleAction(label: String, onClick: () -> Unit) {
+internal fun SubtleAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
+            .dimUnless(enabled)
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(50))
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = Ui.text2, fontSize = 13.sp, fontFamily = Ui.inter, fontWeight = FontWeight.Medium) }
 }

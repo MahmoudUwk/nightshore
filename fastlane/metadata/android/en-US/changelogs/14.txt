@@ -1,0 +1,3 @@
+- One button, "Choose image or video", for your own wallpapers. The app works out which one you picked.
+- Apply is switched off and shows the progress while a video is being prepared.
+- Opening Settings no longer starts preparing a saved video by itself.

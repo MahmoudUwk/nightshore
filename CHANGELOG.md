@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-24)
+- **One button for your own wallpapers**: **Choose image or video** opens both and works out which one you picked. For an image, it then asks whether to use it on the home screen, the lock screen or both.
+- **Apply** is switched off and shows the progress while a video is being prepared, and buttons that can't be used at the moment are dimmed.
+- Opening **Settings** no longer starts preparing a saved video by itself. If the app was closed halfway through, **Apply** picks it up again.
+- Setting a wallpaper no longer sends you back to the **Widgets** tab.
+
 ## 0.4.0 (2026-12-24)
 - **Live wallpapers play back and forth**: the video runs forward, then backward, so the loop never jumps. The backward half is made once on your phone when you choose or download a video, which takes from a few seconds to a couple of minutes for a long one, and playing it afterwards is ordinary video playback. Switch it off under **Settings → Wallpaper** for videos that already loop well. For a video saved before this version, switch it on there.
 - **Wallpaper speed**: 0.5×, 0.8×, 1×, 1.5× or 2×. Where the video's own frames would come too rarely or unevenly, the phone draws the moments in between by following the motion, so slow motion glides. This is also done once, when you pick the speed.
