@@ -22,5 +22,5 @@ Network services queried:
 - Open-Meteo (api.open-meteo.com & geocoding-api.open-meteo.com) for forecasts and city search.
 - HuggingNews (huggingnews.com/feed.xml) only while the AI briefing widget is placed.
 - ESPN (site.api.espn.com, a.espncdn.com) and FIFA (api.fifa.com) for fixtures, scores and team badges, only while the Matches widget is placed or its list is open.
-- GitHub (raw.githubusercontent.com, github.com) for the wallpaper gallery, only when you open it.
+- GitHub (raw.githubusercontent.com, github.com) for the wallpaper gallery, only when you open it. Copies installed from GitHub also have a "Check for updates" button that asks api.github.com when tapped.
 - Android's built-in Geocoder names the city only when Follow my location is enabled.

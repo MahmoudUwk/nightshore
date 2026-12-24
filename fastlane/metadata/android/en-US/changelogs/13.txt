@@ -1,4 +1,4 @@
 - Live wallpapers play forward, then backward, so the loop never jumps. Turn it off in Settings > Wallpaper for videos that already loop well.
 - Choose the wallpaper speed: 0.5x, 0.8x, 1x, 1.5x or 2x. Slow motion stays smooth, with in-between frames made on your phone.
 - Fixed "Choose image", which could not set the wallpaper.
-- The optional update check is no longer offered when an app store such as F-Droid installed the app, because the store already takes care of updates.
+- "Check for updates" is now a button in Settings > About. The app never checks by itself. Hidden when an app store such as F-Droid installed the app.

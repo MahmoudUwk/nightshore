@@ -5,7 +5,7 @@
 - **Wallpaper speed**: 0.5×, 0.8×, 1×, 1.5× or 2×. Where the video's own frames would come too rarely or unevenly, the phone draws the moments in between by following the motion, so slow motion glides. This is also done once, when you pick the speed.
 - HDR videos (HLG and HDR10) keep their brightness and colours when they are prepared this way.
 - Fixed **Choose image**, which could not set the picture as wallpaper.
-- The optional update check is no longer offered when an app store such as F-Droid, Neo Store, Droid-ify or Obtainium installed the app, because the store already takes care of updates.
+- **Check for updates** is now a button under **Settings → About**. Nightshore no longer looks for new versions by itself or asks to. If there is a newer one, it offers to open the download. The button is hidden when an app store such as F-Droid, Neo Store, Droid-ify or Obtainium installed the app, because the store takes care of updates.
 
 ## 0.3.0 (2026-12-23)
 - **Matches**: every game now sits in its own outlined card, edged in the two teams' colours. Gold marks a game being played, and your favourites stand out from the rest. The full list matches.

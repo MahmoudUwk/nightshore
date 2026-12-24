@@ -105,6 +105,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.nightshore.widgets.BuildConfig
 import io.nightshore.widgets.R
 import io.nightshore.widgets.data.AgendaRepo
 import io.nightshore.widgets.data.Detail
@@ -353,7 +354,6 @@ private fun NightshoreAppScreen(openLocationToken: Int, openMatchesToken: Int) {
         }
     }
     LifecycleResumeEffect(Unit) { rev++; onPauseOrDispose { } }
-    LaunchedEffect(Unit) { Updates.check(ctx); rev++ }
 
     zonePicker?.let { target ->
         TimeZonePickerDialog(
@@ -417,12 +417,6 @@ private fun NightshoreAppScreen(openLocationToken: Int, openMatchesToken: Int) {
         ) {
             Spacer(Modifier.height(6.dp))
             Text("Nightshore", color = Ui.text, fontSize = 30.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
-
-            UpdateCard(rev) { on ->
-                Updates.setEnabled(ctx, on)
-                rev++
-                if (on) scope.launch { Updates.check(ctx); rev++ }
-            }
 
             AnimatedContent(
                 targetState = tab,
@@ -807,11 +801,7 @@ private fun SettingsTab(
             }
         }
         if (refreshState.isNotEmpty()) Text(refreshState, color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter)
-        if (Updates.available(ctx)) ToggleRow("Check for updates", "Asks GitHub once a day when you open the app.", remember(rev) { Updates.enabled(ctx) == true }) { on ->
-            Updates.setEnabled(ctx, on)
-            scope.launch { Updates.check(ctx); onRev() }
-            onRev()
-        }
+        if (Updates.available(ctx)) UpdateButton()
         SubtleAction("Source code on GitHub") {
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MahmoudUwk/nightshore"))) }
         }
@@ -1206,23 +1196,49 @@ private fun Gallery(busy: Boolean, progress: Pair<String, String>?, note: String
     }
 }
 
-/** Asks once whether to look for new versions, and afterwards appears only when there is one. */
+/** Looks for a new version when tapped, and asks before opening its download. */
 @Composable
-private fun UpdateCard(rev: Int, onAnswer: (Boolean) -> Unit) {
+private fun UpdateButton() {
     val ctx = LocalContext.current
-    if (!Updates.available(ctx)) return
-    val newer = remember(rev) { Updates.newer(ctx) }
-    if (newer != null) Card("Nightshore $newer is out") {
-        Text("See what\u2019s new and download it from GitHub.", color = Ui.text2, fontSize = 13.sp, fontFamily = Ui.inter)
-        PrimaryPill("Open the download page") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.PAGE))) } }
-    } else if (remember(rev) { Updates.enabled(ctx) } == null) Card("Check for new versions?") {
-        Text(
-            "Nightshore can ask GitHub once a day, when you open the app, and tell you here. It never downloads or installs anything by itself.",
-            color = Ui.text2, fontSize = 13.sp, lineHeight = 18.sp, fontFamily = Ui.inter,
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) { SecondaryPill("No thanks") { onAnswer(false) } }
-            Box(Modifier.weight(1f)) { SecondaryPill("Yes") { onAnswer(true) } }
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var offer by remember { mutableStateOf<Updates.Release?>(null) }
+    SecondaryPill(if (checking) "Checking\u2026" else "Check for updates") {
+        if (!checking) {
+            checking = true
+            note = ""
+            scope.launch {
+                Updates.find().fold(
+                    { offer = it; note = if (it == null) "You have the latest version." else "Nightshore ${it.version} is available." },
+                    { note = "Couldn\u2019t check. Try again when you\u2019re online." },
+                )
+                checking = false
+            }
+        }
+    }
+    if (note.isNotEmpty()) Text(note, color = Ui.accent, fontSize = 12.sp, fontFamily = Ui.inter)
+    offer?.let { release ->
+        Dialog(onDismissRequest = { offer = null }) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Ui.sheet).border(1.dp, Ui.border, RoundedCornerShape(26.dp)).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("Update to Nightshore ${release.version}?", color = Ui.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
+                Text(
+                    "You have ${BuildConfig.VERSION_NAME}. Your browser downloads the new version from GitHub. Open the file to install it over this one; your widgets and settings stay.",
+                    color = Ui.text2, fontSize = 13.sp, lineHeight = 18.sp, fontFamily = Ui.inter,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) { SecondaryPill("Not now") { offer = null } }
+                    Box(Modifier.weight(1f)) {
+                        PrimaryPill("Update") {
+                            offer = null
+                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.download))) }
+                        }
+                    }
+                }
+            }
         }
     }
 }

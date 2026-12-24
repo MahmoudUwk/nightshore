@@ -15,13 +15,13 @@ Lightweight, standalone Android home-screen widgets with dynamic Material You co
 ## Install
 
 1. Open the **[latest release](https://github.com/MahmoudUwk/nightshore/releases/latest)** on your phone, tap the **`.apk`**, and install *(allow unknown apps if prompted)*.
-2. Say yes to **Check for new versions?** in the app to be told when there is one. Or, for automatic updates, add `https://github.com/MahmoudUwk/nightshore` in [Obtainium](https://obtainium.imranr.dev/).
+2. To update, tap **Check for updates** under **Settings → About**. The app never checks by itself. Or, for automatic updates, add `https://github.com/MahmoudUwk/nightshore` in [Obtainium](https://obtainium.imranr.dev/).
 
 ## Privacy & Permissions
 
 - **No telemetry, no AI, no ads, no accounts, no payments.**
 - **Standalone:** no other app required. The **Briefing** widget is just a reader for HuggingNews' Atom feed (fetched only when placed).
-- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), ESPN & FIFA (Matches only, for fixtures, scores and team badges), GitHub (only if you open the wallpaper gallery or turn on the update check), and Android's `Geocoder` (only if auto-location is enabled).
+- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), ESPN & FIFA (Matches only, for fixtures, scores and team badges), GitHub (only when you open the wallpaper gallery or tap **Check for updates**), and Android's `Geocoder` (only if auto-location is enabled).
 - **Optional permissions:** **Location** (auto-location for Weather) and **Calendar** (Agenda & Dashboard). Custom wallpapers use Android's Photo Picker with zero storage permissions.
 
 ## Widgets
@@ -82,7 +82,7 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 - `./gradlew :widgets:assembleDebug` / `./gradlew :widgets:assembleRelease` (builds unsigned without signing config).
 - Optional signing: `NIGHTSHORE_STORE_FILE`, `NIGHTSHORE_STORE_PASSWORD`, `NIGHTSHORE_KEY_ALIAS`, `NIGHTSHORE_KEY_PASSWORD` env vars or gitignored `keystore.properties`.
 - Releases are reproducible: `./gradlew :widgets:assembleRelease` from a tag gives the published APK, apart from its signature.
-- The update check hides itself when an app store installed the app; `-Pnightshore.updateCheck=false` leaves it out altogether.
+- **Check for updates** is hidden when an app store installed the app; `-Pnightshore.updateCheck=false` leaves it out altogether.
 - F-Droid-friendly: `GPL-3.0-or-later`, Fastlane metadata in `fastlane/metadata/android/en-US/`, `dependenciesInfo` disabled, OFL licenses in `LICENSES/`.
 
 </details>
