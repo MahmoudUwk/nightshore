@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.1 (2026-12-26)
+- **Matches looks further ahead**, so a winter break no longer leaves your teams out: the next six matches of each favourite team, however far away, and four weeks of the European, African and national cups. The widget gives the date of anything more than a week off, and the list has a new **Later** tab.
+
 ## 0.5.0 (2026-12-24)
 - **Match pages**: tap a match, on the widget or in the list, to open it.
   - **Events**: goals with who set them up, cards, substitutions and penalty shoot-outs, minute by minute.

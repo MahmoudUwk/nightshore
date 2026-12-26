@@ -630,6 +630,7 @@ object Refresher {
         if (matches) {
             try {
                 MatchRepo.refresh(ctx, force)
+                MatchRepo.refreshAhead(ctx)
                 Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) })
             } catch (e: Exception) {
                 Log.w(TAG, "Match fetch failed: $e")
@@ -658,7 +659,7 @@ object Refresher {
         redrawMatches(ctx)
         if (refetch) {
             MatchRepo.invalidate(ctx)
-            runCatching { MatchRepo.refresh(ctx, force = false) }.onFailure { Log.w(TAG, "Match fetch failed: $it") }
+            runCatching { MatchRepo.refresh(ctx, force = false); MatchRepo.refreshAhead(ctx) }.onFailure { Log.w(TAG, "Match fetch failed: $it") }
         }
         if (Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) }) || refetch) redrawMatches(ctx)
         if (GlanceAppWidgetManager(ctx).getGlanceIds(MatchesWidget::class.java).isNotEmpty()) scheduleMatchTick(ctx, fromTick = false)

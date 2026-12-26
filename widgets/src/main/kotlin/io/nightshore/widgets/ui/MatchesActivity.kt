@@ -112,7 +112,15 @@ class MatchesActivity : ComponentActivity() {
     }
 }
 
-private class Section(val title: String, val matches: List<Match>, val mixed: Boolean)
+private class Section(val title: String, val matches: List<Match>, val mixed: Boolean, val dated: Boolean = false)
+
+/** Everything after the days that have their own chip, by date and with the most wanted first. */
+private fun laterOf(matches: List<Match>, taste: Taste, fmt: TimeFmt): List<Section> {
+    val date = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())
+    return matches.groupBy { fmt.date(it.at) }.toSortedMap().map { (d, m) ->
+        Section(d.format(date), m.sortedWith(compareBy<Match>({ !taste.favourite(it) }, { !taste.best(it) }, { Football.order(it.comp) }, { it.at })), mixed = true, dated = true)
+    }
+}
 
 private fun sectionsOf(day: List<Match>, taste: Taste): List<Section> {
     val (best, rest) = day.partition { taste.best(it) }
@@ -137,7 +145,7 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
     // Kept while its page slides away, and if the match drops out of the list, for example when VIP is switched.
     var page by remember { mutableStateOf<Match?>(null) }
     val today = fmt.date(now)
-    var day by remember { mutableStateOf(today) }
+    var day by remember { mutableStateOf<LocalDate?>(today) } // null for everything later
 
     suspend fun refresh(force: Boolean) {
         if (refreshing) return
@@ -148,6 +156,7 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
         fetchedAt = MatchRepo.fetchedAt(ctx)
         now = System.currentTimeMillis()
         refreshing = false
+        if (runCatching { MatchRepo.refreshAhead(ctx) }.getOrDefault(false)) all = MatchRepo.load(ctx, taste)
         Refresher.redrawMatches(ctx)
     }
     // While the sheet is on screen, scores that are moving are asked for once a minute.
@@ -168,8 +177,8 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
         }
     }
 
-    val shown = remember(all, day) { all.filter { fmt.date(it.at) == day } }
-    val sections = remember(shown, taste) { sectionsOf(shown, taste) }
+    val shown = remember(all, day) { all.filter { m -> day.let { if (it == null) fmt.date(m.at) > today.plusDays(MatchRepo.DAYS_AHEAD) else fmt.date(m.at) == it } } }
+    val sections = remember(shown, taste) { if (day == null) laterOf(shown, taste, fmt) else sectionsOf(shown, taste) }
     LaunchedEffect(shown) { if (Badges.ensure(ctx, shown.flatMap { listOf(it.home, it.away) })) badgeRev++ }
     remember(open, all) { open?.let { id -> all.firstOrNull { it.id == id } ?: if (id.startsWith("demo")) MatchDemo.matches(now).firstOrNull { it.id == id } else null } }?.let { page = it }
     LaunchedEffect(page?.id) { page?.let { if (Badges.ensure(ctx, listOf(it.home, it.away))) badgeRev++ } }
@@ -237,12 +246,14 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items((-1L..MatchRepo.DAYS_AHEAD).map { today.plusDays(it) }) { d -> DayChip(d, today, selected = d == day) { day = d } }
+                            item { DayChip(null, today, selected = day == null) { day = null } }
                         }
                         LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                             if (sections.isEmpty()) item {
                                 Text(
                                     when {
                                         refreshing && all.isEmpty() -> "Loading matches\u2026"
+                                        day == null -> "Nothing further ahead yet."
                                         taste.vip -> "No big games on this day. VIP is hiding favourites and regional competitions."
                                         else -> "No matches from your teams and competitions on this day."
                                     },
@@ -253,7 +264,7 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
                             for (s in sections) {
                                 item(key = "s-${s.title}") {
                                     Text(
-                                        s.title, color = if (s.mixed) Ui.cream else Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
+                                        s.title, color = if (s.mixed && !s.dated) Ui.cream else Ui.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
                                         modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp),
                                     )
                                 }
@@ -276,8 +287,9 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun DayChip(d: LocalDate, today: LocalDate, selected: Boolean, onClick: () -> Unit) {
+private fun DayChip(d: LocalDate?, today: LocalDate, selected: Boolean, onClick: () -> Unit) {
     val label = when (d) {
+        null -> "Later"
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
         today.plusDays(1) -> "Tomorrow"

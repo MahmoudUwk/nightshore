@@ -137,7 +137,7 @@ object MatchRender {
         m.state == MatchState.POST -> (if (m.pens.isNotEmpty()) "Pens ${m.pens}" else m.clock) + dayBefore(m, now, fmt)
         m.state == MatchState.OFF -> m.clock
         m.running(now) -> "Kick-off"
-        else -> fmt.dayTag(m.at, now)
+        else -> fmt.dayOrDate(m.at, now)
     }
 
     private fun dayBefore(m: Match, now: Long, fmt: TimeFmt) = if (fmt.date(m.at).isBefore(fmt.date(now))) " \u00B7 ${fmt.weekday(m.at)}" else ""

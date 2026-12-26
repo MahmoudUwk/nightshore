@@ -259,6 +259,10 @@ object MatchRepo {
     private const val HOUR = 3_600_000L
     const val DAYS_AHEAD = 7L
 
+    /** Beyond the week, the big cups are followed for this many days and favourite teams for this many matches. */
+    private const val CUP_DAYS = 28L
+    private const val TEAM_MATCHES = 6
+
     /** ESPN files matches under the US Eastern calendar day. */
     private val ESPN_ZONE: ZoneId = ZoneId.of("America/New_York")
     private val DAY: DateTimeFormatter = DateTimeFormatter.BASIC_ISO_DATE
@@ -268,6 +272,8 @@ object MatchRepo {
     private fun dir(ctx: Context) = File(ctx.filesDir, "matches").apply { mkdirs() }
     private fun dayFile(ctx: Context, d: LocalDate) = File(dir(ctx), "${d.format(DAY)}.json")
     private fun fifaFile(ctx: Context) = File(dir(ctx), "fifa.json")
+    private fun aheadFile(ctx: Context) = File(dir(ctx), "ahead.json")
+    private fun espnDay(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ESPN_ZONE).toLocalDate()
 
     fun fetchedAt(ctx: Context): Long = Prefs(ctx).sp.getLong("matches_at", 0L)
 
@@ -277,7 +283,8 @@ object MatchRepo {
     private fun stored(ctx: Context): List<Match> {
         cached?.let { return it }
         val files = dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty()
-        return files.flatMap { read(it) }.distinctBy { it.id }
+        // Within the week the day's own file is the fresher one, so there the look ahead has no say.
+        return files.flatMap { f -> if (f == aheadFile(ctx)) read(f).filter { !dayFile(ctx, espnDay(it.at)).exists() } else read(f) }.distinctBy { it.id }
             .distinctBy { Triple(it.home.short, it.away.short, it.at / (24 * HOUR)) }.sortedWith(compareBy({ it.at }, { Football.order(it.comp) }, { it.id }))
             .also { cached = it }
     }
@@ -317,6 +324,41 @@ object MatchRepo {
                 Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
                 Log.i(TAG, "Matches ok: ${due.size} days, fifa=$fifa, ${load(ctx).size} shown")
             }
+        }
+    }
+
+    /**
+     * What lies beyond the week: the next matches of each favourite team, whatever the competition, and the European,
+     * African and national cups. Asked for once a day. Returns whether anything new was stored.
+     */
+    suspend fun refreshAhead(ctx: Context): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val now = System.currentTimeMillis()
+            val f = aheadFile(ctx)
+            if (now - f.lastModified() in 0 until 20 * HOUR) return@withLock false
+            val taste = Taste.load(ctx).unfiltered()
+            val from = espnDay(now)
+            val months = listOf(from.plusDays(DAYS_AHEAD + 1), from.plusDays(CUP_DAYS)).map { it.format(DateTimeFormatter.ofPattern("yyyyMM")) }.distinct()
+            val cups = Football.COMPS.filter { it.slug.isNotEmpty() && (it.kind == CompKind.CONTINENTAL || it.kind == CompKind.NATIONS) && taste.wants(it) }
+            val gate = Semaphore(4)
+            val results = coroutineScope {
+                val teams = taste.teams.filter { t -> t.id.all { it.isDigit() } }.map { t ->
+                    async { gate.withPermit { runCatching { espn("$ESPN/all/teams/${t.id}/schedule?fixture=true", taste).sortedBy { it.at }.filter { it.at > now }.take(TEAM_MATCHES) } } }
+                }
+                val rest = cups.flatMap { c -> months.map { c to it } }.map { (c, month) ->
+                    async { gate.withPermit { runCatching { espn("$ESPN/${c.slug}/scoreboard?dates=$month&limit=200", taste).filter { it.at > now && it.at < now + CUP_DAYS * 24 * HOUR } } } }
+                }
+                (teams + rest).awaitAll()
+            }
+            val failed = results.mapNotNull { it.exceptionOrNull() }
+            failed.firstOrNull()?.let { Log.w(TAG, "ESPN: ${failed.size} of ${results.size} looks ahead failed: $it") }
+            if (results.isNotEmpty() && failed.size == results.size) return@withLock false
+            // Whatever could not be asked for this time keeps its last copy.
+            val old = if (failed.isEmpty()) emptyList() else read(f).filter { it.at > now }
+            write(f, (results.mapNotNull { it.getOrNull() }.flatten() + old).distinctBy { it.id })
+            cached = null
+            Log.i(TAG, "Matches ahead ok: ${results.size} asked, ${read(f).size} stored")
+            true
         }
     }
 
@@ -406,6 +448,8 @@ object MatchRepo {
                     comp = Regex("~l:(\\d+)").find(r.nextString())?.let { Football.comp(it.groupValues[1]) }
                     skip = comp == null
                 }
+                // A team's own schedule names the competition here instead.
+                "league" -> (tree(r) as? JSONObject)?.let { l -> if (comp == null) comp = Football.comp(l.optString("id")) }
                 "competitions" -> if (skip) r.skipValue() else body = (tree(r) as? JSONArray)?.optJSONObject(0)
                 else -> r.skipValue()
             }
@@ -482,7 +526,8 @@ object MatchRepo {
     private fun side(c: JSONObject): Side {
         val t = c.getJSONObject("team")
         val name = t.optString("displayName")
-        return Side(t.optString("id").ifEmpty { c.optString("id") }, name, SHORT[name] ?: t.optString("shortDisplayName").ifEmpty { name }, t.optString("logo"),
+        return Side(t.optString("id").ifEmpty { c.optString("id") }, name, SHORT[name] ?: t.optString("shortDisplayName").ifEmpty { name },
+            t.optString("logo").ifEmpty { t.optJSONArray("logos")?.optJSONObject(0)?.optString("href").orEmpty() },
             tint = TeamColors.pick(t.optString("color"), t.optString("alternateColor")))
     }
 
@@ -530,7 +575,7 @@ object MatchRepo {
             else -> if (force) 60_000L else 6 * HOUR
         }
         if (age in 0 until limit) return false
-        return fetchFifa(ctx, taste, comps, now - 36 * HOUR, now + (DAYS_AHEAD + 1) * 24 * HOUR, now)
+        return fetchFifa(ctx, taste, comps, now - 36 * HOUR, now + CUP_DAYS * 24 * HOUR, now)
     }
 
     /** Refetches [comps] between two moments and merges them into the stored matches. A failed one keeps its old copy. */
@@ -662,16 +707,18 @@ object MatchPick {
                 n++
             }
         }
-        val next = coming.filter { taste.best(it) }
+        // A big game weeks away should not push out this week's, but a favourite's next match counts however far off it is.
+        fun near(m: Match) = day(m.at) <= today.plusDays(MatchRepo.DAYS_AHEAD)
+        val next = coming.filter { taste.best(it) && (near(it) || taste.favourite(it)) }
         add(current.filter { taste.best(it) }.sortedWith(compareBy<Match>({ urgency(it) }, { !taste.favourite(it) }, { Football.order(it.comp) }, { it.at })))
         if (capacity > COMPACT) {
-            add(next, limit = 3)
+            add(next, limit = if (taste.teams.isEmpty() || taste.vip) 3 else max(3, capacity - 2))
             add(current.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { Football.order(it.comp) }, { it.at })))
         }
         add(next)
         // In a quiet week a small widget would be empty, so it falls back to whatever the big clubs play next.
         if (chosen.isEmpty()) add(current.filter { !it.over(now) && bigNames(it) < 0 }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { it.at })))
-        if (capacity > COMPACT || chosen.isEmpty()) add(coming.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
+        if (capacity > COMPACT || chosen.isEmpty()) add((coming - next.toSet()).sortedWith(compareBy<Match>({ !near(it) }, { bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
         return chosen.sortedWith(compareBy<Match>({ if (day(it.at) > today) 3 else urgency(it) }, { it.at }, { Football.order(it.comp) }))
     }
 }

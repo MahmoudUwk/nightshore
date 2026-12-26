@@ -199,6 +199,10 @@ class TimeFmt(context: Context, val zone: ZoneId = ZoneId.systemDefault()) {
         }
     }
 
+    /** [dayTag], or the date once a weekday would not say which week: "9 Jan". */
+    fun dayOrDate(ms: Long, now: Long): String =
+        if (date(ms) > date(now).plusDays(6)) ldt(ms).format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())) else dayTag(ms, now)
+
     private fun hour12(h: Int) = if (h % 12 == 0) 12 else h % 12
     private fun ampm(h: Int) = if (h < 12) "AM" else "PM"
 }
