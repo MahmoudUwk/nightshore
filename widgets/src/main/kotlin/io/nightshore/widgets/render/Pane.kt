@@ -51,6 +51,8 @@ object Ink {
     /** Saturn's cream, for the sun, the moon and "now" markers. It does not follow the theme. */
     const val CREAM = 0xFFEAD9B5.toInt()
     const val RAIN = 0xFF7DB0FF.toInt()
+    /** A finished match, whoever played it. Like [CREAM], it does not follow the theme. */
+    const val DONE = 0xFF7EE0B5.toInt()
 
     /** Reads the seed and rebuilds the palette. Returns true when it changed. */
     fun load(ctx: Context): Boolean {

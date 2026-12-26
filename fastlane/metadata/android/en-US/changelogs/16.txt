@@ -1,1 +1,2 @@
-- Matches looks further ahead: the next six matches of each favourite team and four weeks of the European, African and national cups, in the widget and under a new "Later" tab.
+- The Matches widget shows today's matches only, in kick-off order. Finished ones are green.
+- The full list looks further ahead: a new "Later" tab has your teams' next six matches and four weeks of the European, African and national cups.

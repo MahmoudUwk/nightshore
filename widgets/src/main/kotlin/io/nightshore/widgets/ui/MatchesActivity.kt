@@ -86,6 +86,7 @@ import io.nightshore.widgets.data.Side
 import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TeamColors
 import io.nightshore.widgets.data.TimeFmt
+import io.nightshore.widgets.render.Ink
 import io.nightshore.widgets.render.MatchRender
 import io.nightshore.widgets.widget.Refresher
 import kotlinx.coroutines.delay
@@ -314,8 +315,9 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
     val ctx = LocalContext.current
     val on = m.running(now)
     val fade = if (m.over(now)) 0.55f else 1f
-    val homeInk = remember(m.home.id, badgeRev, fade) { Color(TeamColors.of(ctx, m.home)).copy(alpha = fade) }
-    val awayInk = remember(m.away.id, badgeRev, fade) { Color(TeamColors.of(ctx, m.away)).copy(alpha = fade) }
+    val done = m.state == MatchState.POST
+    val homeInk = remember(m.home.id, badgeRev, fade, done) { if (done) Color(Ink.DONE).copy(alpha = 0.75f) else Color(TeamColors.of(ctx, m.home)).copy(alpha = fade) }
+    val awayInk = remember(m.away.id, badgeRev, fade, done) { if (done) Color(Ink.DONE).copy(alpha = 0.75f) else Color(TeamColors.of(ctx, m.away)).copy(alpha = fade) }
     val score = m.state == MatchState.LIVE || m.state == MatchState.POST
     // The day is already chosen above, so only a live minute, a result or a postponement is worth repeating here.
     val status = if (m.state == MatchState.PRE && !on) "" else MatchRender.status(m, now, fmt, fresh).substringBefore(" \u00B7 ")
@@ -325,7 +327,7 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
             .padding(bottom = 6.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(if (on) Ui.cream.copy(alpha = 0.09f).compositeOver(Ui.card) else Ui.card)
-            // The edges carry the two teams' colours, as on the widget.
+            // The edges carry the two teams' colours until it is over, as on the widget.
             .drawBehind {
                 val band = 4.dp.toPx()
                 drawRect(homeInk, size = Size(band, size.height))
@@ -344,7 +346,7 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
                     autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = if (score) 18.sp else 14.sp, stepSize = 0.5.sp),
                     style = Ui.tnum.copy(color = if (on) Ui.cream else Ui.text, fontWeight = FontWeight.SemiBold),
                 )
-                if (status.isNotEmpty()) Text(status, color = if (on) Ui.cream else Ui.text2, fontSize = 11.sp, fontFamily = Ui.inter, maxLines = 1)
+                if (status.isNotEmpty()) Text(status, color = if (on || done) Color(MatchRender.stateInk(m, now)) else Ui.text2, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter, maxLines = 1)
             }
             Team(m.away, home = false, badgeRev, Modifier.weight(1f))
         }

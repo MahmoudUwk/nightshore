@@ -1,7 +1,9 @@
 # Changelog
 
 ## 0.5.1 (2026-12-26)
-- **Matches looks further ahead**, so a winter break no longer leaves your teams out: the next six matches of each favourite team, however far away, and four weeks of the European, African and national cups. The widget gives the date of anything more than a week off, and the list has a new **Later** tab.
+- **The Matches widget shows today's matches only**, in kick-off order. On a day without any, it says when the next one is.
+- **Finished matches are green**: the same green label and edges for all of them, instead of the two teams' colours. Gold still means it is being played.
+- **The full list looks further ahead**, so a winter break no longer leaves your teams out. A new **Later** tab has the next six matches of each favourite team, however far away, and four weeks of the European, African and national cups.
 
 ## 0.5.0 (2026-12-24)
 - **Match pages**: tap a match, on the widget or in the list, to open it.

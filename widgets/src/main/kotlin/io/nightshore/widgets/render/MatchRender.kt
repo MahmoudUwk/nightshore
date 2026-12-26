@@ -19,14 +19,14 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Football. One row high: the single most important match. Two rows: the big games. Taller: the rest of today
+ * Football today. One row high: the single most important match. Two rows: the big games. Taller: the rest of today
  * joins them, and scorers stand under the scores. A tap opens that match, or the full list from the header.
  */
 object MatchRender {
     /** A match card with the gap under it: as designed, squeezed to get three into a two-row widget, and at most. */
     private const val ROW = 43f
     private const val ROW_TIGHT = 36.5f
-    private const val ROW_MAX = 50f
+    private const val ROW_MAX = 60f
     private const val HEADER = 26f
     private const val COMPACT_H = 118f
     /** The line of scorers that a match being played or just over gets below it. */
@@ -51,7 +51,7 @@ object MatchRender {
 
         if (h < COMPACT_H) {
             val m = shown.firstOrNull()
-            if (m == null) p.message(emptyTitle(all, fetchedAt, busy), "Tap for the full list")
+            if (m == null) empty(p, all, taste, fetchedAt, busy, now, fmt)
             else feature(p, m, now, fmt, fresh, 0f, h)
             return p.done(describe(shown, now, fmt), if (m == null) Act.Matches else Act.OpenMatch(m.id))
         }
@@ -84,7 +84,7 @@ object MatchRender {
         val avail = h - bottom(style) - y0
         val rows = layout(shown, avail)
         when (rows.size) {
-            0 -> p.message(emptyTitle(all, fetchedAt, busy), if (busy || fetchedAt == 0L) null else "Tap for the full list")
+            0 -> empty(p, all, taste, fetchedAt, busy, now, fmt)
             1 -> {
                 val card = RectF(edge(p), y0, w - edge(p), y0 + avail)
                 card(p, shown[0], card, now, taste.favourite(shown[0]))
@@ -106,20 +106,29 @@ object MatchRender {
     }
 
     /**
-     * The matches to draw, each with the extra height its scorers need. A tall widget gives up its last coming matches
-     * for them. Where there still isn't room for all, the first ones get theirs, and those are the ones being played.
+     * The matches to draw, each with the extra height its scorers need. Where there isn't room for all of them, the
+     * ones being played come first.
      */
     private fun layout(shown: List<Match>, avail: Float): List<Pair<Match, Float>> {
-        fun room(list: List<Match>, row: Float) = avail + 4f - list.size * row
-        var list = shown
-        while (list.size > MatchPick.COMPACT && list.last().state == MatchState.PRE && room(list, ROW - 2f) < list.count { it.goals.isNotEmpty() } * SCORERS) list = list.dropLast(1)
-        var spare = room(list, if (shown.size > MatchPick.COMPACT) ROW - 5f else ROW_TIGHT)
-        return list.map { m -> if (m.goals.isNotEmpty() && spare >= SCORERS) { spare -= SCORERS; m to SCORERS } else m to 0f }
+        var spare = avail + 4f - shown.size * if (shown.size > MatchPick.COMPACT) ROW - 5f else ROW_TIGHT
+        val named = shown.filter { it.goals.isNotEmpty() }.sortedBy { it.state != MatchState.LIVE }
+            .filter { (spare >= SCORERS).also { fits -> if (fits) spare -= SCORERS } }.map { it.id }.toSet()
+        return shown.map { it to if (it.id in named) SCORERS else 0f }
     }
 
-    private fun emptyTitle(all: List<Match>, fetchedAt: Long, busy: Boolean) = when {
-        busy || (all.isEmpty() && fetchedAt == 0L) -> "Loading matches\u2026"
-        else -> "No big matches this week"
+    /** A day without matches, and when the next one is. */
+    private fun empty(p: Pane, all: List<Match>, taste: Taste, fetchedAt: Long, busy: Boolean, now: Long, fmt: TimeFmt) {
+        if (busy || (all.isEmpty() && fetchedAt == 0L)) return p.message("Loading matches\u2026")
+        val next = MatchPick.next(all, taste, now) ?: return p.message("No matches today", "Tap for the full list")
+        val at = listOf(fmt.dayOrDate(next.at, now), if (next.timeKnown) fmt.time(next.at) else "").filter { it.isNotEmpty() }.joinToString(" ")
+        p.message("No matches today", p.fit("Next: ${next.home.short} \u2013 ${next.away.short}, $at", p.tp(11f, p.text2), p.w - 2 * p.pad))
+    }
+
+    /** Gold while it is being played, green once it is over, and the theme's own colour before. */
+    fun stateInk(m: Match, now: Long): Int = when {
+        m.running(now) -> Ink.CREAM
+        m.state == MatchState.POST -> Ink.DONE
+        else -> Ink.ACCENT
     }
 
     /** What stands between the two teams: a score, or the kick-off time. */
@@ -152,8 +161,8 @@ object MatchRender {
     private fun edge(p: Pane) = p.pad - (if (p.style == Style.TRANSPARENT) 5f else 6f)
 
     /**
-     * One match's card. Its edges carry the two teams' colours, home on the left and away on the right; the outline says
-     * how much it matters: gold while it is being played, stronger for a favourite, faint for the rest.
+     * One match's card. Its edges carry the two teams' colours, home on the left and away on the right, until it is over:
+     * then every card has the same green ones. The outline is gold while it is being played, stronger for a favourite.
      */
     private fun card(p: Pane, m: Match, r: RectF, now: Long, favourite: Boolean) {
         val on = m.running(now)
@@ -161,11 +170,12 @@ object MatchRender {
         if (p.style == Style.TRANSPARENT) p.c.drawRoundRect(r, rad, rad, p.fill(Ink.a(Ink.NIGHT, 0.34f)))
         p.c.drawRoundRect(r, rad, rad, p.fill(if (on) Ink.a(Ink.CREAM, 0.11f) else Ink.a(Ink.ACCENT, if (favourite) 0.13f else 0.05f)))
         val shape = Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) }
-        val strength = if (m.over(now)) 0.5f else 0.95f
+        val done = m.state == MatchState.POST
+        val strength = if (done) 0.75f else if (m.over(now)) 0.5f else 0.95f
         p.c.save()
         p.c.clipPath(shape)
-        p.c.drawRect(r.left, r.top, r.left + 3.6f, r.bottom, p.fill(Ink.a(TeamColors.of(p.ctx, m.home), strength)))
-        p.c.drawRect(r.right - 3.6f, r.top, r.right, r.bottom, p.fill(Ink.a(TeamColors.of(p.ctx, m.away), strength)))
+        p.c.drawRect(r.left, r.top, r.left + 3.6f, r.bottom, p.fill(Ink.a(if (done) Ink.DONE else TeamColors.of(p.ctx, m.home), strength)))
+        p.c.drawRect(r.right - 3.6f, r.top, r.right, r.bottom, p.fill(Ink.a(if (done) Ink.DONE else TeamColors.of(p.ctx, m.away), strength)))
         p.c.restore()
         p.c.drawRoundRect(r, rad, rad, p.stroke(if (on) Ink.a(Ink.CREAM, 0.55f) else Ink.a(Ink.ACCENT, if (favourite) 0.38f else 0.20f), 0.9f, shadow = false))
     }
@@ -191,13 +201,17 @@ object MatchRender {
         name(p, m.away.short, nameInk(p, m, false), cx + nx, cy, nameW, Paint.Align.LEFT)
 
         val state = status(m, now, fmt, fresh)
-        val stateP = p.tp(capSize, if (on) Ink.CREAM else Ink.ACCENT, 620)
+        val stateP = p.tp(capSize, stateInk(m, now), 660)
         val capP = p.tp(capSize, p.text2, 460)
-        val gap = if (state.isEmpty()) "" else "  \u00B7  "
+        val gap = if (state.isEmpty()) "" else if (m.state == MatchState.POST) "    " else "  \u00B7  "
         val room = r.width() - 24f - stateP.measureText(state) - capP.measureText(gap)
         val cap = caption(m).let { if (capP.measureText(it) <= room) it else p.fit(m.comp.name, capP, room) }
         val x = cx - (stateP.measureText(state) + capP.measureText(gap + cap)) / 2f
         val base = cy + badge / 2f + 1.5f + capSize * 0.86f
+        if (m.state == MatchState.POST) {
+            val pill = RectF(x - 5f, base - capSize * 0.98f, x + stateP.measureText(state) + 5f, base + capSize * 0.30f)
+            p.c.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, p.fill(Ink.a(Ink.DONE, 0.24f)))
+        }
         p.text(state, x, base, stateP)
         p.text(gap + cap, x + stateP.measureText(state), base, capP)
         if (more > 0f) scorers(p, m, cx, base + 12.5f, full.width() / 2f - 20f, capSize)
@@ -243,7 +257,7 @@ object MatchRender {
             // A soft light in the team's colour, so the two sides of the card belong to them. Without a card it would hang in the air.
             if (p.style != Style.TRANSPARENT) {
                 val glow = size * 1.15f
-                val tint = TeamColors.of(p.ctx, s)
+                val tint = if (m.state == MatchState.POST) Ink.DONE else TeamColors.of(p.ctx, s)
                 p.c.save()
                 p.c.clipPath(inside)
                 p.c.drawCircle(x, y0 + size / 2, glow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -263,7 +277,7 @@ object MatchRender {
         val big = listOf(28f, 25f, 22f, 19f).firstOrNull { p.tp(it, Ink.TEXT, 380, display = true).measureText(text) <= room } ?: 17f
         p.text(text, cx, mid - 1f, p.tp(big, if (on) Ink.CREAM else Ink.TEXT, 380, display = true), Paint.Align.CENTER)
         val state = status(m, now, fmt, fresh).ifEmpty { "Today" }
-        p.text(state, cx, mid + 14f, p.tp(11f, if (on) Ink.CREAM else Ink.ACCENT, 620), Paint.Align.CENTER)
+        p.text(state, cx, mid + 14f, p.tp(11f, stateInk(m, now), 620), Paint.Align.CENTER)
         val capP = p.tp(10f, p.text2, 460)
         p.text(p.fit(m.comp.name, capP, room), cx, mid + 27f, capP, Paint.Align.CENTER)
     }

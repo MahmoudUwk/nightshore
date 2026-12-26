@@ -64,7 +64,7 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
   <img src="screenshots/match_page.png" alt="A match page: events, line-ups on a pitch, and stats" width="100%" />
 </p>
 
-*Pick your favourite teams and competitions under **Widgets → Matches**. The widget shows who scored and when. Make it taller for more matches, or tap one for its events, line-ups and stats. The **`VIP` switch** is on to begin with and keeps only the big international competitions; turn it off to add your favourites and regional ones. Scores update every minute or two while a match is on and the screen is awake. Demo teams shown.*
+*Pick your favourite teams and competitions under **Widgets → Matches**. The widget shows today's matches in kick-off order, with who scored and when: gold while they are played, green once they are over. Make it taller for more of them, or tap one for its events, line-ups and stats. The full list goes from yesterday to weeks ahead. The **`VIP` switch** is on to begin with and keeps only the big international competitions; turn it off to add your favourites and regional ones. Scores update every minute or two while a match is on and the screen is awake. Demo teams shown.*
 
 | Agenda (demo events) | Dashboard (weather + demo events) |
 | :---: | :---: |

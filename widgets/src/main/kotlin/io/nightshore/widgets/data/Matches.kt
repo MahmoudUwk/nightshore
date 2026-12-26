@@ -680,46 +680,35 @@ object MatchRepo {
     }.onFailure { Log.w(TAG, "unreadable ${f.name}: $it") }.getOrDefault(emptyList())
 }
 
-/** Which matches a widget with room for [capacity] rows shows, and in what order. */
+/** Which matches a widget shows: today's and only today's, in kick-off order. */
 object MatchPick {
-    /** Rows from here up are "expanded": the rest of today, then of the coming days, join the big games. */
+    /** Rows from here up are "expanded": the rest of today joins the big games. */
     const val COMPACT = 3
 
+    private fun bigNames(m: Match) = -listOf(m.home, m.away).count { Football.big(it.id) }
+
+    /** What matters most gets one of the [capacity] rows; the rows themselves follow the clock. */
     fun pick(all: List<Match>, taste: Taste, now: Long, zone: ZoneId, capacity: Int): List<Match> {
         fun day(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
         val today = day(now)
-        // A match that started late last night still belongs to "now" while it runs and for a few hours after.
-        val current = all.filter { m -> m.running(now) || (m.state != MatchState.OFF && (day(m.at) == today || (m.at < now && now - m.at < 6 * 3_600_000L))) }
-        val coming = all.filter { day(it.at) > today && it.state == MatchState.PRE }
+        // A match that started late last night stays until it is over.
+        val current = all.filter { it.running(now) || (it.state != MatchState.OFF && day(it.at) == today) }
         fun urgency(m: Match) = if (m.running(now)) 0 else if (!m.over(now)) 1 else 2
-        fun bigNames(m: Match) = -listOf(m.home, m.away).count { Football.big(it.id) }
+        val (best, rest) = current.partition { taste.best(it) }
+        val first = best.sortedWith(compareBy<Match>({ urgency(it) }, { !taste.favourite(it) }, { Football.order(it.comp) }, { it.at }))
+        val then = rest.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { Football.order(it.comp) }, { it.at }))
+        val wanted = when {
+            capacity > COMPACT -> first + then
+            // A small widget keeps to the big games and big clubs, and shows others only if there would be nothing else.
+            else -> (first + then.filter { bigNames(it) < 0 }).ifEmpty { then }
+        }
+        return wanted.take(capacity).sortedWith(compareBy({ it.at }, { Football.order(it.comp) }))
+    }
 
-        val chosen = ArrayList<Match>()
-        val seen = HashSet<String>()
-        // A team gets one row, its nearest match: two rows with the same badge read as the same match listed twice.
-        fun add(matches: List<Match>, limit: Int = capacity) {
-            var n = 0
-            for (m in matches) {
-                if (chosen.size >= capacity || n >= limit) return
-                if (m.home.id in seen || m.away.id in seen) continue
-                seen += m.home.id; seen += m.away.id
-                chosen += m
-                n++
-            }
-        }
-        // A big game weeks away should not push out this week's, but a favourite's next match counts however far off it is.
-        fun near(m: Match) = day(m.at) <= today.plusDays(MatchRepo.DAYS_AHEAD)
-        val next = coming.filter { taste.best(it) && (near(it) || taste.favourite(it)) }
-        add(current.filter { taste.best(it) }.sortedWith(compareBy<Match>({ urgency(it) }, { !taste.favourite(it) }, { Football.order(it.comp) }, { it.at })))
-        if (capacity > COMPACT) {
-            add(next, limit = if (taste.teams.isEmpty() || taste.vip) 3 else max(3, capacity - 2))
-            add(current.filter { !taste.best(it) }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { Football.order(it.comp) }, { it.at })))
-        }
-        add(next)
-        // In a quiet week a small widget would be empty, so it falls back to whatever the big clubs play next.
-        if (chosen.isEmpty()) add(current.filter { !it.over(now) && bigNames(it) < 0 }.sortedWith(compareBy<Match>({ urgency(it) }, { bigNames(it) }, { it.at })))
-        if (capacity > COMPACT || chosen.isEmpty()) add((coming - next.toSet()).sortedWith(compareBy<Match>({ !near(it) }, { bigNames(it) }, { day(it.at) }, { Football.order(it.comp) }, { it.at })))
-        return chosen.sortedWith(compareBy<Match>({ if (day(it.at) > today) 3 else urgency(it) }, { it.at }, { Football.order(it.comp) }))
+    /** What to look forward to on a day without matches. */
+    fun next(all: List<Match>, taste: Taste, now: Long): Match? {
+        val coming = all.filter { it.state == MatchState.PRE && it.at > now }
+        return (coming.filter { taste.favourite(it) }.ifEmpty { coming.filter { bigNames(it) < 0 } }.ifEmpty { coming }).minByOrNull { it.at }
     }
 }
 
@@ -863,15 +852,19 @@ object MatchDemo {
     fun matches(now: Long): List<Match> {
         next = 0
         val h = 3_600_000L
-        fun m(i: Int, comp: String, stage: String, at: Long, a: String, b: String, s: MatchState, x: Int = 0, y: Int = 0, clock: String = "", goals: List<Goal> = emptyList()) =
-            Match("demo$i", Football.comp(comp)!!, stage, at, true, side(a), side(b), x, y, s, clock, "", "National Stadium", goals)
+        // All of them today, whatever the time is.
+        val zone = ZoneId.systemDefault()
+        val begin = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        fun m(i: Int, comp: String, stage: String, hours: Int, a: String, b: String, s: MatchState, x: Int = 0, y: Int = 0, clock: String = "", goals: List<Goal> = emptyList()) =
+            Match("demo$i", Football.comp(comp)!!, stage, (now + hours * h).coerceIn(begin, begin + 24 * h - 60_000L), true, side(a), side(b), x, y, s, clock, "", "National Stadium", goals)
         return listOf(
-            m(1, "775", "Final", now - h, "Northside", "Riverton", MatchState.LIVE, 2, 1, "67'",
+            m(1, "775", "Final", -1, "Northside", "Riverton", MatchState.LIVE, 2, 1, "67'",
                 listOf(Goal(true, "L. Hart", "18'"), Goal(false, "T. Quill", "41'"), Goal(true, "L. Hart", "59'", " (pen)"))),
-            m(2, "776", "Semifinals", now + 2 * h, "Harbour", "Old Town", MatchState.PRE),
-            m(3, "606", "Quarterfinals", now + 24 * h, "Eastland", "Westmark", MatchState.PRE),
-            m(4, "775", "Quarterfinals", now + 25 * h, "Lakeside", "Union City", MatchState.PRE),
-            m(5, "606", "Semifinals", now + 48 * h, "Norvania", "Sudland", MatchState.PRE),
+            m(2, "776", "Semifinals", -4, "Harbour", "Old Town", MatchState.POST, 3, 1, "FT",
+                listOf(Goal(true, "P. Wade", "12'"), Goal(true, "K. Lowe", "38'"), Goal(false, "B. Finn", "50'"), Goal(true, "P. Wade", "77'"))),
+            m(3, "606", "Quarterfinals", 1, "Eastland", "Westmark", MatchState.PRE),
+            m(4, "775", "Quarterfinals", 2, "Lakeside", "Union City", MatchState.PRE),
+            m(5, "606", "Semifinals", 3, "Norvania", "Sudland", MatchState.PRE),
         )
     }
 
