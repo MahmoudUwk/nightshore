@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -128,6 +129,9 @@ import io.nightshore.widgets.wallpaper.WallpaperHelper
 import io.nightshore.widgets.widget.AgendaReceiver
 import io.nightshore.widgets.widget.ClockReceiver
 import io.nightshore.widgets.widget.HeroReceiver
+import io.nightshore.widgets.data.BigGameRepo
+import io.nightshore.widgets.data.Sport
+import io.nightshore.widgets.widget.BigGamesReceiver
 import io.nightshore.widgets.widget.MatchesReceiver
 import io.nightshore.widgets.widget.NewsReceiver
 import io.nightshore.widgets.widget.NewsWidget
@@ -208,6 +212,8 @@ private val ENTRIES = listOf(
         "Add to home screen" to WeatherReceiver::class.java, "Add strip" to WeatherStripReceiver::class.java),
     Entry(Kind.MATCHES, "Matches", "Your teams and the biggest football games, live.", 166f,
         "Add to home screen" to MatchesReceiver::class.java),
+    Entry(Kind.BIG, "Big games", "Only the events everyone talks about, in every sport but football: finals, title fights and majors.", 190f,
+        "Add to home screen" to BigGamesReceiver::class.java),
     Entry(Kind.PULSE, "Pulse", "Battery, power, temp, RAM & CPU.", 166f,
         "Add to home screen" to PulseReceiver::class.java),
     Entry(Kind.NEWS, "Briefing", "HuggingNews feed reader.", 225f,
@@ -619,6 +625,20 @@ private fun WidgetsTab(
             Kind.MATCHES -> {
                 MatchSettings(rev, onRev)
                 SecondaryPill("Open all matches") { ctx.startActivity(MatchesActivity.intent(ctx)) }
+            }
+            Kind.BIG -> {
+                Label("Sports")
+                var off by remember(rev) { mutableStateOf(BigGameRepo.off(ctx)) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Sport.entries.forEach { s ->
+                        Chip(s.label, selected = s !in off) {
+                            off = if (s in off) off - s else off + s
+                            BigGameRepo.setOff(ctx, off)
+                            Refresher.scope.launch { Refresher.bigChanged(ctx.applicationContext); onRev() }
+                        }
+                    }
+                }
+                SecondaryPill("Open the full list") { ctx.startActivity(BigGamesActivity.intent(ctx)) }
             }
             Kind.AGENDA, Kind.HERO -> Unit
         }

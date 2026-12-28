@@ -100,6 +100,8 @@ sealed interface Act {
     data object PulseToggleLive : Act
     data object Matches : Act
     data object ToggleVip : Act
+    data object BigGames : Act
+    data class OpenBig(val id: String) : Act
     data class OpenMatch(val id: String) : Act
     data class OpenTeam(val team: io.nightshore.widgets.data.Side) : Act
     /** A football story, in the browser. */

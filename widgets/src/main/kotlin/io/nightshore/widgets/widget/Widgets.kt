@@ -71,6 +71,10 @@ import io.nightshore.widgets.R
 import io.nightshore.widgets.data.AgendaData
 import io.nightshore.widgets.data.AgendaRepo
 import io.nightshore.widgets.data.Badges
+import io.nightshore.widgets.data.BigDemo
+import io.nightshore.widgets.data.BigGame
+import io.nightshore.widgets.data.BigGameRepo
+import io.nightshore.widgets.data.BigPick
 import io.nightshore.widgets.data.Kind
 import io.nightshore.widgets.data.Match
 import io.nightshore.widgets.data.FootballNews
@@ -86,6 +90,7 @@ import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TimeFmt
 import io.nightshore.widgets.data.WeatherRepo
 import io.nightshore.widgets.render.Act
+import io.nightshore.widgets.render.BigRender
 import io.nightshore.widgets.render.AgendaRender
 import io.nightshore.widgets.render.ClockBand
 import io.nightshore.widgets.render.ClockRender
@@ -101,6 +106,7 @@ import io.nightshore.widgets.render.Rendered
 import io.nightshore.widgets.render.SkyMove
 import io.nightshore.widgets.render.SkyScene
 import io.nightshore.widgets.render.WeatherRender
+import io.nightshore.widgets.ui.BigGamesActivity
 import io.nightshore.widgets.ui.HourlyActivity
 import io.nightshore.widgets.ui.LinkActivity
 import io.nightshore.widgets.ui.MainActivity
@@ -140,6 +146,11 @@ object Renderer {
                 if (static && stored.isEmpty()) MatchRender.render(ctx, w, h, style, MatchDemo.matches(now), taste, news, now, false, now)
                 else MatchRender.render(ctx, w, h, style, stored, taste, news, MatchRepo.fetchedAt(ctx), Refresher.busy, now)
             }
+            Kind.BIG -> {
+                val stored = BigGameRepo.load(ctx)
+                if (static && stored.isEmpty()) BigRender.render(ctx, w, h, style, BigDemo.games(now), now, false, now)
+                else BigRender.render(ctx, w, h, style, stored, BigGameRepo.fetchedAt(ctx), Refresher.busy, now)
+            }
         }
     }
 }
@@ -158,6 +169,8 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.ToggleVip -> actionRunCallback<VipCallback>()
     Act.Matches -> actionStartActivity(MatchesActivity.intent(ctx))
     is Act.OpenMatch -> actionStartActivity(MatchesActivity.intent(ctx, act.id))
+    Act.BigGames -> actionStartActivity(BigGamesActivity.intent(ctx))
+    is Act.OpenBig -> actionStartActivity(BigGamesActivity.intent(ctx, act.id))
     is Act.OpenTeam -> actionStartActivity(MatchesActivity.intent(ctx, act.team))
     is Act.ReadStory -> actionStartActivity(LinkActivity.intent(ctx, "story?u=" + Uri.encode(act.link)))
     is Act.OpenStory -> actionStartActivity(NewsActivity.intent(ctx, act.link.ifEmpty { null }))
@@ -463,6 +476,7 @@ class ClockWidget : CanvasWidget(Kind.CLOCK)
 class NewsWidget : CanvasWidget(Kind.NEWS)
 class PulseWidget : CanvasWidget(Kind.PULSE)
 class MatchesWidget : CanvasWidget(Kind.MATCHES)
+class BigGamesWidget : CanvasWidget(Kind.BIG)
 
 abstract class BaseReceiver(override val glanceAppWidget: GlanceAppWidget) : GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {
@@ -488,6 +502,13 @@ class PulseReceiver : BaseReceiver(PulseWidget()) {
 class MatchesReceiver : BaseReceiver(MatchesWidget()) {
     override fun onDisabled(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(Refresher.MATCH_TICK)
+        super.onDisabled(context)
+    }
+}
+
+class BigGamesReceiver : BaseReceiver(BigGamesWidget()) {
+    override fun onDisabled(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(Refresher.BIG_TICK)
         super.onDisabled(context)
     }
 }
@@ -560,8 +581,17 @@ class MatchTickWorker(context: Context, params: WorkerParameters) : CoroutineWor
     }
 }
 
+/** The same for the big games of other sports. */
+class BigTickWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        Refresher.bigTick(applicationContext)
+        return Result.success()
+    }
+}
+
 object Refresher {
     const val MATCH_TICK = "matches"
+    const val BIG_TICK = "big"
 
     /** True while a user-requested refresh is in flight; widgets show "Updating…". */
     @Volatile var busy = false
@@ -570,7 +600,7 @@ object Refresher {
     private val widgets: List<GlanceAppWidget> by lazy {
         listOf(
             WeatherStripWidget(), WeatherWidget(), AgendaWidget(), HeroWidget(),
-            ClockWidget(), NewsWidget(), PulseWidget(), MatchesWidget(),
+            ClockWidget(), NewsWidget(), PulseWidget(), MatchesWidget(), BigGamesWidget(),
         )
     }
 
@@ -642,6 +672,15 @@ object Refresher {
                 Log.w(TAG, "Match fetch failed: $e")
             }
         }
+        val big = !fromMinuteTick && GlanceAppWidgetManager(ctx).getGlanceIds(BigGamesWidget::class.java).isNotEmpty()
+        if (big) {
+            try {
+                BigGameRepo.refresh(ctx, force)
+                Badges.ensure(ctx, shownBig(ctx).flatMap { g -> g.rivals.map { it.side } })
+            } catch (e: Exception) {
+                Log.w(TAG, "Big games fetch failed: $e")
+            }
+        }
         busy = false
         val agenda = AgendaRepo.load(ctx)
         // Counts only: event titles never go to the system log.
@@ -650,6 +689,7 @@ object Refresher {
         redraw(ctx)
         scheduleEdge(ctx, agenda, fromMinuteTick)
         if (matches) scheduleMatchTick(ctx, fromTick = false)
+        if (big) scheduleBigTick(ctx, fromTick = false)
     }
 
     /** Everything on show across the placed matches widgets. */
@@ -699,6 +739,52 @@ object Refresher {
         )
     }
 
+    /** Everything on show across the placed Big games widgets. */
+    private suspend fun shownBig(ctx: Context): List<BigGame> {
+        val mgr = GlanceAppWidgetManager(ctx)
+        val tallest = mgr.getGlanceIds(BigGamesWidget::class.java).flatMap { mgr.getAppWidgetSizes(it) }.maxOfOrNull { it.height.value } ?: return emptyList()
+        return BigPick.pick(BigGameRepo.load(ctx), System.currentTimeMillis(), BigRender.capacity(tallest, Prefs(ctx).style(Kind.BIG)))
+    }
+
+    /** After a sport was switched on or off. */
+    suspend fun bigChanged(ctx: Context) {
+        redrawBig(ctx)
+        if (runCatching { BigGameRepo.refresh(ctx, force = false) }.onFailure { Log.w(TAG, "Big games fetch failed: $it") }.getOrDefault(false)) {
+            Badges.ensure(ctx, shownBig(ctx).flatMap { g -> g.rivals.map { it.side } })
+            redrawBig(ctx)
+        }
+        if (GlanceAppWidgetManager(ctx).getGlanceIds(BigGamesWidget::class.java).isNotEmpty()) scheduleBigTick(ctx, fromTick = false)
+    }
+
+    /** One step of the live loop, which like the one for football rests while the screen is off. */
+    suspend fun bigTick(ctx: Context) {
+        val now = System.currentTimeMillis()
+        val running = shownBig(ctx).filter { it.running(now) }
+        if (ctx.getSystemService(PowerManager::class.java).isInteractive) {
+            if (running.isNotEmpty()) BigGameRepo.refreshLive(ctx, running)
+            redrawBig(ctx)
+        }
+        scheduleBigTick(ctx, fromTick = true)
+    }
+
+    /** Every two minutes while a shown event is on, once at the next start if that is near, otherwise not at all. */
+    private suspend fun scheduleBigTick(ctx: Context, fromTick: Boolean) {
+        val now = System.currentTimeMillis()
+        val shown = shownBig(ctx)
+        val delay = if (shown.any { it.running(now) }) 120_000L
+        else shown.filter { it.timeKnown && it.at > now && it.at - now < 16 * 60_000L }.minOfOrNull { it.at - now + 30_000L }
+        val wm = WorkManager.getInstance(ctx)
+        if (delay == null) {
+            if (!fromTick) wm.cancelUniqueWork(BIG_TICK)
+            return
+        }
+        wm.enqueueUniqueWork(
+            BIG_TICK, if (fromTick) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<BigTickWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).build(),
+        )
+    }
+
+    suspend fun redrawBig(ctx: Context) = redrawOnly(ctx, BigGamesWidget())
     suspend fun redrawPulse(ctx: Context) = redrawOnly(ctx, PulseWidget())
     suspend fun redrawMatches(ctx: Context) = redrawOnly(ctx, MatchesWidget())
 

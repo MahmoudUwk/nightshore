@@ -340,7 +340,7 @@ object MatchRender {
         p.text(p.fit(m.comp.name, capP, room), cx, mid + 27f, capP, Paint.Align.CENTER)
     }
 
-    private fun badge(p: Pane, s: Side, x: Float, y: Float, size: Float) {
+    internal fun badge(p: Pane, s: Side, x: Float, y: Float, size: Float) {
         val b = Badges.get(p.ctx, s)
         if (b != null) {
             val k = size / maxOf(b.width, b.height)

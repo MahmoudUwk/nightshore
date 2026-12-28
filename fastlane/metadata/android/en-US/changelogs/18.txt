@@ -1,0 +1,2 @@
+- New widget: Big games. Only the events that everyone talks about, in every sport but football: Super Bowl, NBA Finals, Stanley Cup, World Series, title fights, Grand Slam finals, golf majors, the classic races and World Cup finals. It counts the days to the next one and keeps score while it is on.
+- Tap an event for the place and channel, or to put it in your calendar. Switch off the sports you don't follow.

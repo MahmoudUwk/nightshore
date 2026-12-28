@@ -21,7 +21,7 @@ Lightweight, standalone Android home-screen widgets with dynamic Material You co
 
 - **No telemetry, no AI, no ads, no accounts, no payments.**
 - **Standalone:** no other app required. The **Briefing** widget is just a reader for HuggingNews' Atom feed (fetched only when placed).
-- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), ESPN & FIFA (Matches only, for fixtures, scores, tables, football news and team badges), GitHub (only when you open the wallpaper gallery or tap **Check for updates**), and Android's `Geocoder` (only if auto-location is enabled).
+- **Network:** Open-Meteo (weather & city search), HuggingNews (Briefing only), ESPN & FIFA (Matches only, for fixtures, scores, tables, football news and team badges), ESPN (Big games only, for schedules, scores and badges), GitHub (only when you open the wallpaper gallery or tap **Check for updates**), and Android's `Geocoder` (only if auto-location is enabled).
 - **Optional permissions:** **Location** (auto-location for Weather) and **Calendar** (Agenda & Dashboard). Custom wallpapers use Android's Photo Picker with zero storage permissions.
 
 ## Widgets
@@ -67,6 +67,12 @@ Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline**
 <p align="center">
   <img src="screenshots/team_page.png" alt="A team page: its place in each competition, the tables, and its matches" width="100%" />
 </p>
+
+<p align="center">
+  <img src="screenshots/big_games.png" alt="Big games widget" width="420" />
+</p>
+
+*Big games shows only the events that everyone talks about, in every sport but football: finals, title fights, majors and a few classics, about 65 a year. It counts the days to the next one and keeps score while it is on.*
 
 *Pick your favourite teams and competitions under **Widgets → Matches**. The widget shows today's matches in kick-off order, with who scored and when: gold while they are played, green once they are over. Big football stories fill any room that is left. Tap a score for the match's events, line-ups and stats, or a team for its place in every competition, its matches and its news. The full list goes from yesterday to weeks ahead. The **`VIP` switch** is on to begin with and keeps only the big international competitions; turn it off to add your favourites and regional ones. Scores update every minute or two while a match is on and the screen is awake. Demo teams shown.*
 

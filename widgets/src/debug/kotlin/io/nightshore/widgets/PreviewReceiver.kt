@@ -77,6 +77,32 @@ class PreviewReceiver : BroadcastReceiver() {
             }
             return
         }
+        if (intent.hasExtra("bigFrom")) {
+            // Which big games the rules pick in the ten months from this moment: --el bigFrom 1767225600000
+            thread {
+                val from = intent.getLongExtra("bigFrom", 0L)
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+                val repo = io.nightshore.widgets.data.BigGameRepo
+                // --es bigLive cricket/24198 reads everything on one scoreboard today, to see how something that is on comes out.
+                val feeds = intent.getStringExtra("bigLive")?.let { p -> listOf(io.nightshore.widgets.data.BigGameRepo.Feed(p, io.nightshore.widgets.data.Sport.valueOf(intent.getStringExtra("sport")!!), "Test", null, pick = { l -> l.map { e ->
+                    val c = e.optJSONArray("competitions")?.optJSONObject(0)
+                    io.nightshore.widgets.data.BigGameRepo.Pick(e, c, e.optString("name"), "", java.time.OffsetDateTime.parse(e.getString("date")).toInstant().toEpochMilli(), true, e.optString("id"))
+                } })) } ?: repo.FEEDS
+                feeds.flatMap { f -> f.periods(from).map { p -> pool.submit { runCatching { repo.ask(f, p, System.currentTimeMillis()) }.onSuccess { l ->
+                    l.forEach { g -> Log.i(TAG, "BIG|${java.time.Instant.ofEpochMilli(g.at)}|${g.timeKnown}|${g.sport}|${g.series}|${g.title}|${g.detail}|${g.rivals.joinToString(" v ") { it.side.short + " " + it.score + (if (it.won) "*" else "") }}|${g.state}|${g.clock}|${g.result}|${g.venue}|${g.tv}|${g.link}") }
+                    Log.i(TAG, "BIGFEED|${f.path}|$p|${l.size}")
+                    if (intent.getBooleanExtra("again", false)) l.groupBy { it.event }.forEach { (e, games) ->
+                        // The way a live score is updated must come to the same as the way it was found.
+                        fun all(g: io.nightshore.widgets.data.BigGame) = listOf(g.id, g.title, g.at, g.state, g.clock, g.result, g.venue, g.rivals.map { "${it.side.id} ${it.side.short} ${it.score} ${it.won}" }, g.link, g.contest).joinToString("|")
+                        runCatching { repo.again(f, e, games, System.currentTimeMillis()) }.onSuccess { b -> games.zip(b).forEach { (x, y) -> Log.i(TAG, if (all(x) == all(y)) "AGAIN|same|${x.title}" else "AGAIN|DIFF|${all(x)}|||${all(y)}") } }.onFailure { Log.i(TAG, "AGAIN|failed|${f.path} $e $it") }
+                    }
+                }.onFailure { Log.i(TAG, "BIGFEED|${f.path}|$p|failed $it") } } } }.forEach { it.get() }
+                pool.shutdown()
+                Log.i(TAG, "BIG|done")
+                pending.finish()
+            }
+            return
+        }
         val w = intent.getFloatExtra("w", 290f)
         val h1 = intent.getFloatExtra("h1", 77f)
         val h2 = intent.getFloatExtra("h2", 166f)
@@ -106,6 +132,10 @@ class PreviewReceiver : BroadcastReceiver() {
                         io.nightshore.widgets.data.FootballNews.top(ctx, taste, now).also { l -> Badges.ensure(ctx, l.mapNotNull { it.teams.firstOrNull() }) }
                     }
                 }.getOrDefault(emptyList())
+                val big = if (demo) io.nightshore.widgets.data.BigDemo.games(intent.getLongExtra("matchAt", now)) else kotlinx.coroutines.runBlocking {
+                    runCatching { io.nightshore.widgets.data.BigGameRepo.refresh(ctx, false) }.onFailure { Log.w(TAG, "big games failed: $it") }
+                    io.nightshore.widgets.data.BigGameRepo.load(ctx).also { l -> Badges.ensure(ctx, l.flatMap { g -> g.rivals.map { it.side } }) }
+                }
                 val dir = File(ctx.filesDir, "preview").apply { deleteRecursively(); mkdirs() }
                 fun save(name: String, b: Bitmap) = File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 for (s in Style.entries) {
@@ -125,6 +155,10 @@ class PreviewReceiver : BroadcastReceiver() {
                     save("news2_$t", NewsRender.render(ctx, w, h2, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                     for ((n, hh) in listOf("1" to h1, "2" to h2, "3" to h3, "4" to 344f)) {
                         save("matches${n}_$t", MatchRender.render(ctx, w, hh, s, matches, taste, stories, intent.getLongExtra("matchAt", now), false, intent.getLongExtra("matchAt", now)).bitmap)
+                    }
+                    for ((n, hh) in listOf("1" to h1, "2" to h2, "3" to h3, "4" to 344f)) {
+                        val at = intent.getLongExtra("matchAt", now)
+                        save("big${n}_$t", io.nightshore.widgets.render.BigRender.render(ctx, w, hh, s, if (intent.getBooleanExtra("calm", false)) big.filter { it.state == io.nightshore.widgets.data.MatchState.PRE } else big, at, false, at).bitmap)
                     }
                     save("news4_$t", NewsRender.render(ctx, w, 320f, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                 }

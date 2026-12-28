@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 (2026-12-28)
+- **New widget: Big games.** The events that everyone talks about, in every sport but football, which has its own widget. It leads with the next one and the days left to wait, turns into a scoreboard while it is on, and lists what follows.
+- Fixed rules decide what counts, about 65 events a year:
+  - American football: Super Bowl, the two conference championships and the college final. Basketball: NBA Finals, a conference final's Game 7, March Madness, World Cup and Olympic finals.
+  - Ice hockey: Stanley Cup Final, a conference final's Game 7, Olympic and World Cup finals. Baseball: World Series, a league championship's Game 7, World Baseball Classic final.
+  - UFC: the numbered events. Motor racing: Formula 1's first and last race, Monaco, Silverstone and Monza, the Indy 500 and the Daytona 500.
+  - Tennis: Grand Slam singles finals, semi-finals between top-four seeds, and the ATP Finals. Golf: the last day of the majors and the Ryder Cup.
+  - Rugby: World Cup knock-outs and the biggest pool matches, and England, France and Ireland against each other. Cricket: World Cup semi-finals and finals, and India against Pakistan.
+- Tap an event for the place, the US channel and a button that puts it in your calendar. Switch sports off under **Widgets → Big games**.
+- Schedules and scores come from ESPN's public feeds, fetched only while the widget is placed or its list is open.
+
 ## 0.6.0 (2026-12-28)
 - **Team pages**: tap a team, on the widget, in the list, on a match page or in a table, to open it. Tapping the score or the time still opens the match.
   - **Competitions**: where the team stands in each one, with the table around it or in full, what its place leads to, and its next and last match. Cups show the round. Finished competitions say how they ended.
