@@ -57,6 +57,26 @@ class PreviewReceiver : BroadcastReceiver() {
             pending.finish()
             return
         }
+        intent.getStringExtra("teams")?.let { ids ->
+            // What the app makes of these teams, one line for each of their competitions: --es teams 364,8392
+            thread {
+                val now = System.currentTimeMillis()
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+                ids.split(',').map { id ->
+                    pool.submit {
+                        runCatching { kotlinx.coroutines.runBlocking { io.nightshore.widgets.data.TeamRepo.fetch(ctx, io.nightshore.widgets.data.Side(id, id, id, "")) } }.onSuccess { t ->
+                            for (c in t.campaigns) Log.i(TAG, "TEAM|$id|${c.comp.id}|${c.comp.slug}|${c.comp.name}|${c.table?.row(id)?.let { "${it.rank}/${c.table.rows.size}/${it.points}/${it.played}/${it.diff}" }}|${c.table?.name}|" +
+                                "${c.last?.let { "${it.id}:${it.homeScore}-${it.awayScore}:${it.pens}" }}|${c.next?.id}|${c.open(now)}|${c.note}")
+                            Log.i(TAG, "TEAM|$id|total|${t.results.size}|${t.fixtures.size}")
+                        }.onFailure { Log.i(TAG, "TEAM|$id|failed|$it") }
+                    }
+                }.forEach { it.get() }
+                pool.shutdown()
+                Log.i(TAG, "TEAM|done")
+                pending.finish()
+            }
+            return
+        }
         val w = intent.getFloatExtra("w", 290f)
         val h1 = intent.getFloatExtra("h1", 77f)
         val h2 = intent.getFloatExtra("h2", 166f)
@@ -80,6 +100,12 @@ class PreviewReceiver : BroadcastReceiver() {
                 Log.i(TAG, "Pulse: bat=${pulse.batteryPct}% (${pulse.batteryStatus}) temp=${pulse.tempC}C pwr=${pulse.powerW}W cpu=${pulse.cpuPct}% (${pulse.cores.size} cores, peak=${pulse.peakGhz}GHz) ram=${pulse.ramPct}%")
                 val taste = if (demo) Taste(emptyList(), setOf(io.nightshore.widgets.data.Group.CAF), vip = true) else Taste.load(ctx)
                 val matches = matchCheck(ctx, demo, intent.getLongExtra("matchAt", now))
+                val stories = if (demo) MatchDemo.stories(intent.getLongExtra("matchAt", now)) else runCatching {
+                    kotlinx.coroutines.runBlocking {
+                        io.nightshore.widgets.data.FootballNews.refresh(ctx, maxAge = 600_000L)
+                        io.nightshore.widgets.data.FootballNews.top(ctx, taste, now).also { l -> Badges.ensure(ctx, l.mapNotNull { it.teams.firstOrNull() }) }
+                    }
+                }.getOrDefault(emptyList())
                 val dir = File(ctx.filesDir, "preview").apply { deleteRecursively(); mkdirs() }
                 fun save(name: String, b: Bitmap) = File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 for (s in Style.entries) {
@@ -98,7 +124,7 @@ class PreviewReceiver : BroadcastReceiver() {
                     save("clock_$t", ClockRender.render(ctx, w, h1, s, wx, now, static = true, previewSecondZone = if (demo) "Asia/Tokyo" else io.nightshore.widgets.data.Prefs(ctx).secondZone).bitmap)
                     save("news2_$t", NewsRender.render(ctx, w, h2, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                     for ((n, hh) in listOf("1" to h1, "2" to h2, "3" to h3, "4" to 344f)) {
-                        save("matches${n}_$t", MatchRender.render(ctx, w, hh, s, matches, taste, intent.getLongExtra("matchAt", now), false, intent.getLongExtra("matchAt", now)).bitmap)
+                        save("matches${n}_$t", MatchRender.render(ctx, w, hh, s, matches, taste, stories, intent.getLongExtra("matchAt", now), false, intent.getLongExtra("matchAt", now)).bitmap)
                     }
                     save("news4_$t", NewsRender.render(ctx, w, 320f, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                 }

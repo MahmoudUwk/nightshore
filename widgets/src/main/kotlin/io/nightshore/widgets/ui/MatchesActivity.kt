@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.nightshore.widgets.data.Badges
 import io.nightshore.widgets.data.Football
+import io.nightshore.widgets.data.FootballNews
 import io.nightshore.widgets.data.Match
 import io.nightshore.widgets.data.MatchDemo
 import io.nightshore.widgets.data.MatchRepo
@@ -85,6 +87,7 @@ import io.nightshore.widgets.data.MatchState
 import io.nightshore.widgets.data.Side
 import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TeamColors
+import io.nightshore.widgets.data.TeamRepo
 import io.nightshore.widgets.data.TimeFmt
 import io.nightshore.widgets.render.Ink
 import io.nightshore.widgets.render.MatchRender
@@ -96,22 +99,40 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Every match of a day: the big games first, then the rest by competition. Yesterday to a week ahead. Tapping one opens
- * its page, and so does tapping it on the widget.
+ * Every match of a day: the big games first, then the rest by competition. Yesterday to a week ahead. Tapping a score opens
+ * the match and tapping a team opens the team, here and on the widget. Beside it, the big stories.
  */
 class MatchesActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         io.nightshore.widgets.render.Ink.load(this)
-        setContent { MatchesSheet(intent.data?.getQueryParameter("id"), onDismiss = { finish() }) }
+        val start = intent.data?.let { d ->
+            d.getQueryParameter("id")?.let(::matchPage) ?: d.getQueryParameter("team")?.let { id ->
+                val name = d.getQueryParameter("name").orEmpty()
+                teamPage(Side(id, name, d.getQueryParameter("short") ?: name, d.getQueryParameter("logo").orEmpty()))
+            }
+        }
+        setContent { MatchesSheet(start, onDismiss = { finish() }) }
     }
 
     companion object {
         fun intent(ctx: Context, id: String? = null): Intent =
             Intent(ctx, MatchesActivity::class.java).setData(Uri.parse("nightshore://matches" + (id?.let { "?id=" + Uri.encode(it) } ?: "")))
+
+        fun intent(ctx: Context, team: Side): Intent = Intent(ctx, MatchesActivity::class.java).setData(
+            Uri.Builder().scheme("nightshore").authority("matches").appendQueryParameter("team", team.id).appendQueryParameter("name", team.name)
+                .appendQueryParameter("short", team.short).appendQueryParameter("logo", team.logo).build(),
+        )
     }
 }
+
+/** What lies on top of the list, a match or a team, as text so that it survives a rotation. */
+private const val PART = '\u001F'
+private fun matchPage(id: String) = "m$PART$id"
+private fun teamPage(s: Side) = listOf("t", s.id, s.name, s.short, s.logo).joinToString("$PART")
+private fun matchIn(page: String): String? = page.split(PART).takeIf { it[0] == "m" }?.get(1)
+private fun teamIn(page: String): Side? = page.split(PART).takeIf { it[0] == "t" }?.let { Side(it[1], it[2], it[3], it[4]) }
 
 private class Section(val title: String, val matches: List<Match>, val mixed: Boolean, val dated: Boolean = false)
 
@@ -130,7 +151,7 @@ private fun sectionsOf(day: List<Match>, taste: Taste): List<Section> {
 }
 
 @Composable
-private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
+private fun MatchesSheet(start: String?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
@@ -142,9 +163,14 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var badgeRev by remember { mutableIntStateOf(0) }
-    var open by rememberSaveable { mutableStateOf(openId) }
-    // Kept while its page slides away, and if the match drops out of the list, for example when VIP is switched.
-    var page by remember { mutableStateOf<Match?>(null) }
+    // The pages on top of the list, the visible one last.
+    var pages by rememberSaveable { mutableStateOf(listOfNotNull(start)) }
+    // An open match stays as it was if it drops out of the list, for example when VIP is switched.
+    val kept = remember { HashMap<String, Match>() }
+    var news by rememberSaveable { mutableStateOf(false) }
+    var stories by remember { mutableStateOf(FootballNews.big(ctx, taste, now)) }
+    var reading by remember { mutableStateOf(false) } // the news feed is being asked
+    var newsFailed by remember { mutableStateOf(false) }
     val today = fmt.date(now)
     var day by remember { mutableStateOf<LocalDate?>(today) } // null for everything later
 
@@ -160,6 +186,18 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
         if (runCatching { MatchRepo.refreshAhead(ctx) }.getOrDefault(false)) all = MatchRepo.load(ctx, taste)
         Refresher.redrawMatches(ctx)
     }
+    suspend fun refreshNews(maxAge: Long) {
+        if (reading) return
+        reading = true
+        taste = Taste.load(ctx)
+        newsFailed = !FootballNews.refreshAll(ctx, taste, maxAge)
+        now = System.currentTimeMillis()
+        stories = FootballNews.big(ctx, taste, now)
+        reading = false
+        if (Badges.ensure(ctx, stories.mapNotNull { it.teams.firstOrNull() })) badgeRev++
+    }
+    LaunchedEffect(news) { if (news) refreshNews(30 * 60_000L) }
+
     // While the sheet is on screen, scores that are moving are asked for once a minute.
     LaunchedEffect(Unit) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -181,10 +219,13 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
     val shown = remember(all, day) { all.filter { m -> day.let { if (it == null) fmt.date(m.at) > today.plusDays(MatchRepo.DAYS_AHEAD) else fmt.date(m.at) == it } } }
     val sections = remember(shown, taste) { if (day == null) laterOf(shown, taste, fmt) else sectionsOf(shown, taste) }
     LaunchedEffect(shown) { if (Badges.ensure(ctx, shown.flatMap { listOf(it.home, it.away) })) badgeRev++ }
-    remember(open, all) { open?.let { id -> all.firstOrNull { it.id == id } ?: if (id.startsWith("demo")) MatchDemo.matches(now).firstOrNull { it.id == id } else null } }?.let { page = it }
-    LaunchedEffect(page?.id) { page?.let { if (Badges.ensure(ctx, listOf(it.home, it.away))) badgeRev++ } }
-    BackHandler(enabled = open != null) { open = null }
+    fun find(id: String): Match? = (all.firstOrNull { it.id == id } ?: TeamRepo.match(id) ?: if (id.startsWith("demo")) MatchDemo.matches(now).firstOrNull { it.id == id } else null)?.also { kept[id] = it } ?: kept[id]
+    // Coming back to a page that is already open goes back to it instead of piling up a second one.
+    fun go(page: String) { pages = if (page in pages) pages.subList(0, pages.indexOf(page) + 1).toList() else pages + page }
+    BackHandler(enabled = pages.isNotEmpty()) { pages = pages.dropLast(1) }
+    val states = rememberSaveableStateHolder()
     val list = rememberLazyListState()
+    val newsList = rememberLazyListState()
     LaunchedEffect(day) { list.scrollToItem(0) }
 
     Box(
@@ -205,28 +246,41 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
             Box(Modifier.size(38.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Ui.accent.copy(alpha = 0.35f)))
             // The list slides away to the left as a match comes in from the right, and back again.
             AnimatedContent(
-                targetState = open != null && page != null,
+                // A match that is not stored any more cannot be opened, so the list shows instead.
+                targetState = pages.takeIf { p -> p.lastOrNull()?.let(::matchIn)?.let { find(it) == null } != true }.orEmpty(),
                 transitionSpec = {
-                    val dir = if (targetState) 1 else -1
+                    val dir = if (targetState.size >= initialState.size) 1 else -1
                     (slideInHorizontally(tween(300)) { it / 3 * dir } + fadeIn(tween(260))) togetherWith
                         (slideOutHorizontally(tween(240)) { -it / 3 * dir } + fadeOut(tween(160)))
                 },
-                label = "match",
+                label = "page",
                 modifier = Modifier.fillMaxSize(),
-            ) { opened ->
-                if (opened) page?.let { MatchPage(it, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev, onBack = { open = null }) }
+            ) { open ->
+                val page = open.lastOrNull()
+                val back = if (open.size > 1) "Back" else "All matches"
+                if (page != null) states.SaveableStateProvider(page) {
+                    val up = { pages = pages.dropLast(1); states.removeState(page) }
+                    matchIn(page)?.let { find(it) }?.let { m ->
+                        LaunchedEffect(m.id) { if (Badges.ensure(ctx, listOf(m.home, m.away))) badgeRev++ }
+                        MatchPage(m, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev, back, up, onTeam = { go(teamPage(it)) })
+                    }
+                    teamIn(page)?.let { t -> TeamPage(t, now, fmt, back, up, onTeam = { go(teamPage(it)) }, onMatch = { go(matchPage(it.id)) }) }
+                }
                 else Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Matches", color = Ui.text, fontSize = 26.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
+                                Text("Football", color = Ui.text, fontSize = 26.sp, fontFamily = Ui.outfit, fontWeight = FontWeight.Light)
                                 Text(
                                     when {
+                                        news && reading -> "Checking for stories\u2026"
+                                        news && newsFailed -> "Couldn\u2019t reach the news. Showing the last copy."
+                                        news -> if (taste.vip || taste.teams.isEmpty()) "The big stories" else "Your teams and the big stories"
                                         refreshing -> "Checking scores\u2026"
                                         failed -> "Couldn\u2019t reach the scores. Showing the last copy."
                                         fetchedAt == 0L -> "Nothing loaded yet"
                                         else -> "Updated ${fmt.time(fetchedAt)}"
                                     },
-                                    color = if (failed) Ui.cream else Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter,
+                                    color = if (if (news) newsFailed else failed) Ui.cream else Ui.text2, fontSize = 12.5.sp, fontFamily = Ui.inter,
                                 )
                             }
                             if (taste.vipMatters) {
@@ -234,12 +288,19 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
                                     Taste.setVip(ctx, !taste.vip)
                                     taste = Taste.load(ctx)
                                     all = MatchRepo.load(ctx, taste)
+                                    stories = FootballNews.big(ctx, taste, now)
                                     Refresher.scope.launch { Refresher.matchesChanged(ctx.applicationContext, refetch = false) }
                                 }
                                 Spacer(Modifier.width(10.dp))
                             }
-                            RefreshButton(refreshing, onClick = { scope.launch { refresh(force = true) } })
+                            RefreshButton(if (news) reading else refreshing, onClick = { scope.launch { if (news) refreshNews(60_000L) else refresh(force = true) } })
                         }
+                        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) { Segmented(listOf("Matches", "News"), if (news) 1 else 0) { news = it == 1 } }
+                        if (news) LazyColumn(state = newsList, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                            if (stories.isEmpty()) item { Note(if (reading) "Loading stories\u2026" else "No big stories right now.") }
+                            items(stories, key = { it.link }) { StoryRow(it, now, badgeRev, crest = true) { t -> go(teamPage(t)) } }
+                            if (stories.isNotEmpty()) item { Source() }
+                        } else {
                         LazyRow(
                             Modifier.fillMaxWidth().padding(bottom = 6.dp),
                             state = rememberLazyListState(initialFirstVisibleItemIndex = 1),
@@ -270,7 +331,7 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
                                     )
                                 }
                                 items(s.matches, key = { it.id }) { m ->
-                                    MatchCard(m, s.mixed, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev) { open = m.id }
+                                    MatchCard(m, s.mixed, now, fmt, fresh = now - fetchedAt < 6 * 60_000L, badgeRev, onTeam = { go(teamPage(it)) }) { go(matchPage(m.id)) }
                                 }
                             }
                             item(key = "choose") {
@@ -281,6 +342,7 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
                                 }
                             }
                         }
+                        }
                 }
             }
         }
@@ -289,12 +351,13 @@ private fun MatchesSheet(openId: String?, onDismiss: () -> Unit) {
 
 @Composable
 private fun DayChip(d: LocalDate?, today: LocalDate, selected: Boolean, onClick: () -> Unit) {
+    val short = remember { DateTimeFormatter.ofPattern("EEE d", Locale.getDefault()) }
     val label = when (d) {
         null -> "Later"
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
         today.plusDays(1) -> "Tomorrow"
-        else -> d.format(DateTimeFormatter.ofPattern("EEE d", Locale.getDefault()))
+        else -> d.format(short)
     }
     Box(
         Modifier
@@ -311,7 +374,7 @@ private fun DayChip(d: LocalDate?, today: LocalDate, selected: Boolean, onClick:
 
 /** The two teams with the time or score between them, and the scorers below. */
 @Composable
-private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, onClick: () -> Unit) {
+private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, onTeam: (Side) -> Unit, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val on = m.running(now)
     val fade = if (m.over(now)) 0.55f else 1f
@@ -335,11 +398,11 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
             }
             .border(1.dp, if (on) Ui.cream.copy(alpha = 0.45f) else Ui.accent.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
             .clickable(role = Role.Button, onClickLabel = "Open match", onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Team(m.home, home = true, badgeRev, Modifier.weight(1f))
+            Team(m.home, home = true, badgeRev, Modifier.weight(1f)) { onTeam(m.home) }
             Column(Modifier.width(74.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 BasicText(
                     MatchRender.centre(m, now, fmt), maxLines = 1, softWrap = false,
@@ -348,11 +411,11 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
                 )
                 if (status.isNotEmpty()) Text(status, color = if (on || done) Color(MatchRender.stateInk(m, now)) else Ui.text2, fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFamily = Ui.inter, maxLines = 1)
             }
-            Team(m.away, home = false, badgeRev, Modifier.weight(1f))
+            Team(m.away, home = false, badgeRev, Modifier.weight(1f)) { onTeam(m.away) }
         }
         val caption = listOf(if (showComp) m.comp.name else "", m.stage).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
         if (caption.isNotEmpty()) Text(
-            caption, color = Ui.text2, fontSize = 11.sp, fontFamily = Ui.inter, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp),
+            caption, color = Ui.text2, fontSize = 11.sp, fontFamily = Ui.inter, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         if (m.goals.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             for (home in listOf(true, false)) {
@@ -364,8 +427,8 @@ private fun MatchCard(m: Match, showComp: Boolean, now: Long, fmt: TimeFmt, fres
 }
 
 @Composable
-private fun Team(s: Side, home: Boolean, badgeRev: Int, modifier: Modifier) {
-    Row(modifier.semantics(mergeDescendants = true) { contentDescription = s.name }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun Team(s: Side, home: Boolean, badgeRev: Int, modifier: Modifier, onOpen: () -> Unit) {
+    Row(modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClickLabel = "Open team", onClick = onOpen).semantics(mergeDescendants = true) { contentDescription = s.name }.padding(horizontal = 3.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!home) Crest(s, 26, badgeRev)
         // One word stays on one line and shrinks to fit; only a space may break.
         val oneWord = ' ' !in s.short

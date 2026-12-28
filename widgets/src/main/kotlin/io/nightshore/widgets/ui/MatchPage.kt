@@ -71,6 +71,7 @@ import io.nightshore.widgets.data.MatchDetails
 import io.nightshore.widgets.data.MatchEvent
 import io.nightshore.widgets.data.MatchState
 import io.nightshore.widgets.data.Player
+import io.nightshore.widgets.data.Side
 import io.nightshore.widgets.data.Stat
 import io.nightshore.widgets.data.TeamColors
 import io.nightshore.widgets.data.TimeFmt
@@ -89,7 +90,7 @@ private enum class MatchTab(val label: String) { FORM("Form"), EVENTS("Events"),
 
 /** One match in full: the score, then what happened, who played and the numbers, or before kick-off, the form of both teams. */
 @Composable
-internal fun MatchPage(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, onBack: () -> Unit) {
+internal fun MatchPage(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, back: String, onBack: () -> Unit, onTeam: (Side) -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var detail by remember(m.id) { mutableStateOf(MatchDetails.stored(ctx, m)) }
@@ -118,18 +119,8 @@ internal fun MatchPage(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badgeR
     val (homeInk, awayInk) = remember(m.id, badgeRev) { TeamColors.pair(ctx, m.home, m.away).let { Color(it.first) to Color(it.second) } }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 22.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "\u2039  All matches", color = Ui.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onBack).padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                when { loading -> "Updating\u2026"; failed -> "Couldn\u2019t update"; else -> "" },
-                color = if (failed && !loading) Ui.cream else Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter,
-            )
-        }
-        ScoreHeader(m, now, fmt, fresh, badgeRev, homeInk, awayInk)
+        PageBar(back, onBack, loading, failed)
+        ScoreHeader(m, now, fmt, fresh, badgeRev, homeInk, awayInk, onTeam)
         Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { Segmented(tabs.map { it.label }, tabs.indexOf(tab)) { chosen = tabs[it] } }
         // Each tab keeps its own place.
         val scroll = tabs.associateWith { rememberScrollState() }.getValue(tab)
@@ -148,7 +139,7 @@ internal fun MatchPage(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badgeR
 }
 
 @Composable
-private fun ScoreHeader(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, homeInk: Color, awayInk: Color) {
+private fun ScoreHeader(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badgeRev: Int, homeInk: Color, awayInk: Color, onTeam: (Side) -> Unit) {
     val on = m.running(now)
     val score = m.state == MatchState.LIVE || m.state == MatchState.POST
     val glow = 0.16f
@@ -164,10 +155,14 @@ private fun ScoreHeader(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badge
     ) {
         val caption = listOf(m.comp.name, m.stage).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
         Text(caption, color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(2.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             for (side in listOf(m.home, m.away)) {
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = side.name }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button, onClickLabel = "Open team") { onTeam(side) }
+                        .semantics(mergeDescendants = true) { contentDescription = side.name }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Crest(side, 54, badgeRev)
                     Spacer(Modifier.height(6.dp))
                     BasicText(
@@ -181,7 +176,7 @@ private fun ScoreHeader(m: Match, now: Long, fmt: TimeFmt, fresh: Boolean, badge
                 }
             }
         }
-        if (m.goals.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (m.goals.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (home in listOf(true, false)) {
                 Column(Modifier.weight(1f)) {
                     m.scorers(home).forEach { ScorerLine(it, home) }
@@ -199,18 +194,18 @@ internal fun ScorerLine(text: String, home: Boolean, size: Float = 12.5f) = Text
 )
 
 @Composable
-private fun Note(text: String) = Text(
+internal fun Note(text: String) = Text(
     text, color = Ui.text2, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = Ui.inter, textAlign = TextAlign.Center,
     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
 )
 
 @Composable
-private fun Heading(text: String) = Text(
+internal fun Heading(text: String) = Text(
     text, color = Ui.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter, modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 8.dp),
 )
 
 @Composable
-private fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(
+internal fun Panel(content: @Composable ColumnScope.() -> Unit) = Column(
     Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Ui.card).border(1.dp, Ui.border, RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
     content = content,
 )
@@ -502,13 +497,19 @@ private fun Form(m: Match, d: MatchDetail, fmt: TimeFmt) {
 
 @Composable
 private fun FormRow(g: FormGame, day: String) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
-    val ink = when (g.result) { 'W' -> GREEN; 'L' -> RED; else -> Ui.text2 }
-    Box(Modifier.size(22.dp).clip(RoundedCornerShape(7.dp)).background(ink.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-        Text("${g.result}", color = ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
-    }
+    ResultMark(g.result, 22)
     Text(g.score, color = Ui.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, style = Ui.tnum, textAlign = TextAlign.Center, modifier = Modifier.width(58.dp))
     Text("${if (g.away) "at" else "v"} ${g.opponent}", color = Ui.text, fontSize = 13.sp, fontFamily = Ui.inter, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     Text(day, color = Ui.text2, fontSize = 12.sp, style = Ui.tnum)
+}
+
+/** Won, drawn or lost, in a small coloured square. */
+@Composable
+internal fun ResultMark(result: Char, size: Int) {
+    val ink = when (result) { 'W' -> GREEN; 'L' -> RED; else -> Ui.text2 }
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(7.dp)).background(ink.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+        Text("$result", color = ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = Ui.inter)
+    }
 }
 
 @Composable

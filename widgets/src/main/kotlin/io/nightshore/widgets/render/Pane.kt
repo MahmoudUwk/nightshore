@@ -100,8 +100,11 @@ sealed interface Act {
     data object PulseToggleLive : Act
     data object Matches : Act
     data object ToggleVip : Act
-    /** Open the in-app news reader, on this story (or on the whole list when the link is empty). */
     data class OpenMatch(val id: String) : Act
+    data class OpenTeam(val team: io.nightshore.widgets.data.Side) : Act
+    /** A football story, in the browser. */
+    data class ReadStory(val link: String) : Act
+    /** Open the in-app news reader, on this story (or on the whole list when the link is empty). */
     data class OpenStory(val link: String) : Act
     data class OpenEvent(val id: Long, val begin: Long, val end: Long, val calendarId: Long) : Act
 }
@@ -263,9 +266,9 @@ class Pane(val ctx: Context, val w: Float, val h: Float, val style: Style, maxPi
         return width
     }
 
-    fun message(title: String, sub: String? = null) {
+    fun message(title: String, sub: String? = null, middle: Float = h / 2) {
         val t = tp(13.5f, Ink.TEXT, 550)
-        val y = h / 2 + (if (sub == null) 5f else -2f)
+        val y = middle + (if (sub == null) 5f else -2f)
         text(title, w / 2, y, t, Paint.Align.CENTER)
         if (sub != null) text(sub, w / 2, y + 17f, tp(11f, text2), Paint.Align.CENTER)
     }

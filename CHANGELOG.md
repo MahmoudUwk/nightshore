@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (2026-12-28)
+- **Team pages**: tap a team, on the widget, in the list, on a match page or in a table, to open it. Tapping the score or the time still opens the match.
+  - **Competitions**: where the team stands in each one, with the table around it or in full, what its place leads to, and its next and last match. Cups show the round. Finished competitions say how they ended.
+  - **Matches**: everything still to come and every result this season.
+  - **News**: recent stories about the team, if there are any.
+- **Football news**: a **News** tab beside the matches, with stories about your favourite teams and the big ones about the rest. On the widget, the biggest fill the room that today's matches leave free. Turn that off with **Football news** under **Widgets → Matches**.
+- Stories come from ESPN's public feed and open on its site in your browser. Like the matches, they are fetched only while a Matches widget is placed or the list is open; a team's page only when you open it.
+
 ## 0.5.1 (2026-12-26)
 - **The Matches widget shows today's matches only**, in kick-off order. On a day without any, it says when the next one is.
 - **Finished matches are green**: the same green label and edges for all of them, instead of the two teams' colours. Gold still means it is being played.

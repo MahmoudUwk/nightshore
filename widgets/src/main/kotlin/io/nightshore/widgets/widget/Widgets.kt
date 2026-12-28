@@ -73,6 +73,7 @@ import io.nightshore.widgets.data.AgendaRepo
 import io.nightshore.widgets.data.Badges
 import io.nightshore.widgets.data.Kind
 import io.nightshore.widgets.data.Match
+import io.nightshore.widgets.data.FootballNews
 import io.nightshore.widgets.data.MatchDemo
 import io.nightshore.widgets.data.MatchPick
 import io.nightshore.widgets.data.MatchRepo
@@ -135,8 +136,9 @@ object Renderer {
                 val taste = Taste.load(ctx)
                 val stored = MatchRepo.load(ctx, taste)
                 // The in-app preview has something to show before the widget is placed, without fetching anything.
-                if (static && stored.isEmpty()) MatchRender.render(ctx, w, h, style, MatchDemo.matches(now), taste, now, false, now)
-                else MatchRender.render(ctx, w, h, style, stored, taste, MatchRepo.fetchedAt(ctx), Refresher.busy, now)
+                val news = if (FootballNews.onWidget(ctx)) FootballNews.top(ctx, taste, now) else emptyList()
+                if (static && stored.isEmpty()) MatchRender.render(ctx, w, h, style, MatchDemo.matches(now), taste, news, now, false, now)
+                else MatchRender.render(ctx, w, h, style, stored, taste, news, MatchRepo.fetchedAt(ctx), Refresher.busy, now)
             }
         }
     }
@@ -156,6 +158,8 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.ToggleVip -> actionRunCallback<VipCallback>()
     Act.Matches -> actionStartActivity(MatchesActivity.intent(ctx))
     is Act.OpenMatch -> actionStartActivity(MatchesActivity.intent(ctx, act.id))
+    is Act.OpenTeam -> actionStartActivity(MatchesActivity.intent(ctx, act.team))
+    is Act.ReadStory -> actionStartActivity(LinkActivity.intent(ctx, "story?u=" + Uri.encode(act.link)))
     is Act.OpenStory -> actionStartActivity(NewsActivity.intent(ctx, act.link.ifEmpty { null }))
     is Act.OpenEvent -> actionStartActivity(LinkActivity.intent(ctx, "event/${act.id}/${act.begin}/${act.end}/${act.calendarId}"))
 }
@@ -234,7 +238,7 @@ private fun Layers(r: Rendered, middle: (@Composable () -> Unit)? = null) {
         }
         middle?.invoke()
         // Glance allows ten views in a box.
-        r.hits.take(18).chunked(9).forEach { group ->
+        r.hits.take(36).chunked(9).forEach { group ->
             Box(GlanceModifier.fillMaxSize()) {
                 group.forEach { h ->
                     Box(GlanceModifier.fillMaxSize().padding(start = h.x.dp, top = h.y.dp)) {
@@ -631,7 +635,9 @@ object Refresher {
             try {
                 MatchRepo.refresh(ctx, force)
                 MatchRepo.refreshAhead(ctx)
-                Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) })
+                // Stories fill the room that today's matches leave, so they matter far less than a score.
+                if (FootballNews.onWidget(ctx)) runCatching { FootballNews.refresh(ctx, maxAge = if (force) 10 * 60_000L else 2 * 3_600_000L) }.onFailure { Log.w(TAG, "Football news failed: $it") }
+                Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) } + FootballNews.top(ctx, Taste.load(ctx), System.currentTimeMillis()).mapNotNull { it.teams.firstOrNull() })
             } catch (e: Exception) {
                 Log.w(TAG, "Match fetch failed: $e")
             }

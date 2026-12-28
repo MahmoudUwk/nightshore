@@ -52,7 +52,14 @@ enum class Group(val label: String, val niche: Boolean = false) {
  * [lateFrom] the round from which every match counts as a big one (see [Match.round]); [NEVER] leaves that to who is playing.
  */
 class Comp(val id: String, val slug: String, val name: String, val group: Group, val kind: CompKind, val lateFrom: Int = NEVER) {
-    companion object { const val NEVER = 9 }
+    companion object {
+        const val NEVER = 9
+
+        /** One that is not in [Football.COMPS], met on a team's page. Its group means nothing, because it is never filtered. */
+        fun other(id: String, slug: String, name: String, tournament: Boolean): Comp = Comp(
+            id, slug, name, Group.FRIENDLIES, if ("friendly" in slug || "gamper" in slug) CompKind.FRIENDLY else if (tournament) CompKind.CUP else CompKind.LEAGUE,
+        )
+    }
 }
 
 /** [tint] is the team's own colour as the feed gives it, or 0; see [TeamColors] for one that is fit to draw. */
@@ -131,6 +138,7 @@ object Football {
         (a in BIG_CLUBS && b in BIG_CLUBS) || (a in BIG_NATIONS && b in BIG_NATIONS) || setOf(a, b) in DERBIES
 
     fun big(id: String) = id in BIG_CLUBS || id in BIG_NATIONS
+    fun bigClub(id: String) = id in BIG_CLUBS
 
     const val EGYPT_LEAGUE = "2000000054"
 
@@ -438,6 +446,7 @@ object MatchRepo {
 
     private fun event(r: JsonReader): Match? {
         var comp: Comp? = null
+        var stage = ""
         var skip = false
         var body: JSONObject? = null
         r.beginObject()
@@ -450,13 +459,21 @@ object MatchRepo {
                 }
                 // A team's own schedule names the competition here instead.
                 "league" -> (tree(r) as? JSONObject)?.let { l -> if (comp == null) comp = Football.comp(l.optString("id")) }
+                "seasonType" -> stage = (tree(r) as? JSONObject)?.optString("name").orEmpty()
                 "competitions" -> if (skip) r.skipValue() else body = (tree(r) as? JSONArray)?.optJSONObject(0)
                 else -> r.skipValue()
             }
         }
         r.endObject()
-        return comp?.let { c -> body?.let { runCatching { match(c, it) }.getOrNull() } }
+        return comp?.let { c -> body?.let { runCatching { match(c, it, stage) }.getOrNull() } }
     }
+
+    /** A match out of a team's own schedule, whatever the competition. */
+    internal fun scheduled(e: JSONObject): Match? = runCatching {
+        val l = e.getJSONObject("league")
+        val comp = Football.comp(l.getString("id")) ?: Comp.other(l.getString("id"), l.getString("slug"), l.getString("name"), l.optString("isTournament") == "true")
+        match(comp, e.getJSONArray("competitions").getJSONObject(0), e.optJSONObject("seasonType")?.optString("name").orEmpty())
+    }.onFailure { Log.w(TAG, "skipped a scheduled match: $it") }.getOrNull()
 
     private val NOISE = setOf(
         "links", "statistics", "leaders", "odds", "headlines", "highlights", "geoBroadcasts", "broadcasts",
@@ -479,7 +496,8 @@ object MatchRepo {
         else -> r.nextString()
     }
 
-    private fun match(comp: Comp, c: JSONObject): Match {
+    /** [round] is what the match belongs to, for the feeds that don't say so in the match itself. */
+    private fun match(comp: Comp, c: JSONObject, round: String = ""): Match {
         val sides = c.getJSONArray("competitors").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
         val h = sides.first { it.optString("homeAway") == "home" }
         val a = sides.first { it.optString("homeAway") == "away" }
@@ -498,8 +516,11 @@ object MatchRepo {
             MatchState.POST -> if ("PEN" in name) "Pens" else type.optString("shortDetail", "FT")
             MatchState.LIVE -> if ("HALFTIME" in name) "HT" else status.optString("displayClock").ifEmpty { type.optString("shortDetail") }
         }
-        val hp = h.optString("shootoutScore")
-        val ap = a.optString("shootoutScore")
+        // A plain figure in the scoreboard, an object in a team's schedule.
+        fun score(o: JSONObject) = (o.optJSONObject("score")?.optString("displayValue") ?: o.optString("score")).toIntOrNull() ?: 0
+        fun shootout(o: JSONObject) = (o.optJSONObject("score")?.optString("shootoutScore") ?: o.optString("shootoutScore")).substringBefore('.')
+        val hp = shootout(h)
+        val ap = shootout(a)
         val goals = ArrayList<Goal>()
         c.optJSONArray("details")?.let { d ->
             for (i in 0 until d.length()) {
@@ -515,9 +536,10 @@ object MatchRepo {
         val note = c.optString("altGameNote")
         val head = note.substringBefore(", ")
         val stage = note.substringAfter(", ", "").substringAfterLast(" - ").takeIf { it != head }.orEmpty()
+            .ifEmpty { if (comp.kind == CompKind.LEAGUE || comp.kind == CompKind.FRIENDLY) "" else round }
         return Match(
             id = c.getString("id"), comp = comp, stage = stage, at = instant(c.getString("date")), timeKnown = c.optBoolean("timeValid", true),
-            home = side(h), away = side(a), homeScore = h.optString("score").toIntOrNull() ?: 0, awayScore = a.optString("score").toIntOrNull() ?: 0,
+            home = side(h), away = side(a), homeScore = score(h), awayScore = score(a),
             state = state, clock = clock, pens = if (hp.isNotEmpty() && ap.isNotEmpty()) "$hp-$ap" else "",
             venue = c.optJSONObject("venue")?.optString("fullName").orEmpty(), goals = goals,
         )
@@ -537,13 +559,13 @@ object MatchRepo {
     // --- FIFA -----------------------------------------------------------------------------------------------------
 
     /** The same club must have one id in both feeds, or a favourite would only be recognised in one of them. */
-    private val FIFA_IDS = mapOf(
+    internal val FIFA_IDS = mapOf(
         "343" to Football.ZAMALEK, "1897032" to "10207", "2000018979" to Football.PYRAMIDS, "400097917" to "132883", // ... Al Ahly, Pyramids, ZED
         "1882934" to "997", "31018" to "432", "33163" to "436", "44163" to "1895", // Trabzonspor, Galatasaray, Fenerbah\u00E7e, Be\u015Fikta\u015F
     )
 
     /** Plainer names than the feeds', and FIFA's outdated ones for two Egyptian clubs. */
-    private val SHORT = mapOf(
+    internal val SHORT = mapOf(
         "Internazionale" to "Inter", "Tala'ea El Gaish" to "El Gaish", "Ceramica Cleopatra FC" to "Ceramica", "FC Masr" to "ZED",
         "Future SC" to "Modern Sport", "Al Ahly FC" to "Al Ahly", "Arab Contractors" to "Al Mokawloon",
         "Abu Qair Semad" to "Abou Qir", "Ghazl Al-Mehalla" to "El Mahalla", "Asyut Petrol" to "Asyut", "El Gouna FC" to "El Gouna",
@@ -611,7 +633,7 @@ object MatchRepo {
         }
     }
 
-    private fun fifa(comp: Comp, m: JSONObject): Match? = runCatching {
+    internal fun fifa(comp: Comp, m: JSONObject): Match? = runCatching {
         fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
         fun JSONObject.label(k: String) = optJSONArray(k)?.optJSONObject(0)?.str("Description").orEmpty()
         fun side(k: String): Side? = m.optJSONObject(k)?.let { t ->
@@ -649,7 +671,7 @@ object MatchRepo {
 
     // --- Storage --------------------------------------------------------------------------------------------------
 
-    private fun write(f: File, list: List<Match>) {
+    internal fun encode(list: List<Match>): JSONArray {
         val arr = JSONArray()
         fun Side.json() = JSONArray().put(id).put(name).put(short).put(logo).put(tint)
         for (m in list) arr.put(
@@ -658,18 +680,23 @@ object MatchRepo {
                 .put("s", m.state.name).put("m", m.clock).put("p", m.pens).put("v", m.venue)
                 .put("e", JSONArray().also { g -> m.goals.forEach { g.put(JSONArray().put(it.home).put(it.who).put(it.minute).put(it.note)) } }),
         )
+        return arr
+    }
+
+    private fun write(f: File, list: List<Match>) {
         val tmp = File(f.path + ".tmp")
-        tmp.writeText(arr.toString())
+        tmp.writeText(encode(list).toString())
         if (!tmp.renameTo(f)) error("could not store ${f.name}")
     }
 
-    private fun read(f: File): List<Match> = runCatching {
-        if (!f.exists()) return emptyList()
-        val arr = JSONArray(f.readText())
+    private fun read(f: File): List<Match> =
+        runCatching { if (f.exists()) decode(JSONArray(f.readText())) else emptyList() }.onFailure { Log.w(TAG, "unreadable ${f.name}: $it") }.getOrDefault(emptyList())
+
+    internal fun decode(arr: JSONArray, others: Map<String, Comp> = emptyMap()): List<Match> {
         fun JSONArray.side() = Side(getString(0), getString(1), getString(2), getString(3), optInt(4))
-        (0 until arr.length()).mapNotNull { i ->
+        return (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
-            val comp = Football.comp(o.getString("c")) ?: return@mapNotNull null
+            val comp = o.getString("c").let { Football.comp(it) ?: others[it] } ?: return@mapNotNull null
             val e = o.getJSONArray("e")
             Match(
                 o.getString("i"), comp, o.getString("g"), o.getLong("t"), o.getBoolean("k"), o.getJSONArray("h").side(), o.getJSONArray("a").side(),
@@ -677,7 +704,7 @@ object MatchRepo {
                 (0 until e.length()).map { k -> e.getJSONArray(k).let { Goal(it.getBoolean(0), it.getString(1), it.optString(2), it.optString(3)) } },
             )
         }
-    }.onFailure { Log.w(TAG, "unreadable ${f.name}: $it") }.getOrDefault(emptyList())
+    }
 }
 
 /** Which matches a widget shows: today's and only today's, in kick-off order. */
@@ -865,6 +892,49 @@ object MatchDemo {
             m(3, "606", "Quarterfinals", 1, "Eastland", "Westmark", MatchState.PRE),
             m(4, "775", "Quarterfinals", 2, "Lakeside", "Union City", MatchState.PRE),
             m(5, "606", "Semifinals", 3, "Norvania", "Sudland", MatchState.PRE),
+        )
+    }
+
+    /** A season for one of the teams above: third of a league of eight, and still in a cup. */
+    fun team(id: String, now: Long): TeamSheet {
+        next = 0
+        val names = listOf("Northside", "Riverton", "Harbour", "Old Town", "Eastland", "Westmark", "Lakeside", "Union City")
+        val me = names.firstOrNull { "demo-$it" == id } ?: id.removePrefix("demo-")
+        val others = names.filter { it != me }
+        val sides = (listOf(me) + others).associateWith { side(it) }
+        val day = 86_400_000L
+        val base = now - now.mod(day) + 19 * 3_600_000L
+        fun m(i: Int, comp: String, stage: String, days: Long, home: String, away: String, x: Int = -1, y: Int = 0) = Match(
+            "demo-$me-$i", Football.comp(comp)!!, stage, base + days * day, true, sides.getValue(home), sides.getValue(away), x.coerceAtLeast(0), y,
+            if (x < 0) MatchState.PRE else MatchState.POST, if (x < 0) "" else "FT", "", "National Stadium", emptyList(),
+        )
+        val matches = listOf(
+            m(1, "700", "", -3, me, others[2], 2, 0), m(2, "775", "League Phase", -7, others[1], me, 1, 1), m(3, "700", "", -11, others[4], me, 0, 3), m(4, "3920", "Quarterfinals", -15, me, others[5], 2, 1),
+            m(5, "700", "", -19, me, others[0], 1, 2), m(6, "3918", "Third Round", -30, others[3], me, 2, 1), m(7, "700", "", 2, others[3], me), m(8, "3920", "Semifinals", 6, me, others[1]), m(9, "775", "League Phase", 13, me, others[6]),
+        )
+        fun table(name: String, place: Int, played: Int, zones: List<Pair<String, Int>>): Table {
+            val order = others.toMutableList().apply { add(place - 1, me) }
+            return Table(name, order.mapIndexed { i, n ->
+                val won = played - 3 - i * played / 9
+                val lost = 1 + i * played / 11
+                TableRow(sides.getValue(n), i + 1, played, won, played - won - lost, lost, 3 * (4 - i) - i, won * 3 + played - won - lost, zones.getOrNull(i)?.first.orEmpty(), zones.getOrNull(i)?.second ?: 0)
+            })
+        }
+        val none = "" to 0
+        val top = "Champions League" to 0xFF81D6AC.toInt()
+        val through = "Qualifies for round of 16" to 0xFF81D6AC.toInt()
+        return TeamRepo.build(
+            matches, mapOf("700" to table("", 3, 17, listOf(top, top, top, top, none, none, none, "Relegation" to 0xFFFF7F84.toInt())), "775" to table("League Phase", 2, 6, listOf(through, through, through))),
+            mapOf("demo-$me-8" to "1st Leg"), "demo-$me", now,
+        )
+    }
+
+    fun stories(now: Long): List<Story> {
+        next = 0
+        fun s(minutes: Int, team: String, title: String) = Story(title, "", "", now - minutes * 60_000L, true, listOf(side(team)), emptyList())
+        return listOf(
+            s(35, "Northside", "Hart signs a new contract at Northside until 2030"), s(130, "Lakeside", "Lakeside captain back in training a month early, in time for the quarter-final"),
+            s(290, "Harbour", "Harbour reach their first European final in 41 years"),
         )
     }
 

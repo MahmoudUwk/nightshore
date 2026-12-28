@@ -56,6 +56,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.nightshore.widgets.data.Badges
 import io.nightshore.widgets.data.Fav
+import io.nightshore.widgets.data.FootballNews
 import io.nightshore.widgets.data.Group
 import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TeamDirectory
@@ -97,6 +98,16 @@ internal fun MatchSettings(rev: Int, onChanged: () -> Unit) {
     Label("Competitions")
     Text("${taste.groups.size} of ${Group.entries.size} on", color = Ui.text2, fontSize = 12.sp, fontFamily = Ui.inter)
     SecondaryPill("Choose competitions") { pickGroups = true }
+
+    var news by remember(rev) { mutableStateOf(FootballNews.onWidget(ctx)) }
+    ToggleRow("Football news", "Big stories on the widget, in the room today\u2019s matches leave free.", news) {
+        news = it
+        FootballNews.setOnWidget(ctx, it)
+        Refresher.scope.launch {
+            if (it) runCatching { FootballNews.refresh(ctx.applicationContext, maxAge = 2 * 3_600_000L) }
+            changed(refetch = false)
+        }
+    }
 
     if (pickTeams) TeamPicker(taste.teams) { chosen ->
         pickTeams = false

@@ -27,8 +27,8 @@ android {
         applicationId = "io.nightshore.widgets"
         minSdk = 31
         targetSdk = 37
-        versionCode = 16
-        versionName = "0.5.1"
+        versionCode = 17
+        versionName = "0.6.0"
         // Already hidden when a store installed the app; -Pnightshore.updateCheck=false leaves it out altogether.
         buildConfigField("boolean", "UPDATE_CHECK", (providers.gradleProperty("nightshore.updateCheck").orNull != "false").toString())
     }

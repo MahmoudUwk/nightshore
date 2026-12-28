@@ -10,7 +10,9 @@ import io.nightshore.widgets.data.Badges
 import io.nightshore.widgets.data.Match
 import io.nightshore.widgets.data.MatchPick
 import io.nightshore.widgets.data.MatchState
+import io.nightshore.widgets.data.NewsRepo
 import io.nightshore.widgets.data.Side
+import io.nightshore.widgets.data.Story
 import io.nightshore.widgets.data.Style
 import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TeamColors
@@ -20,7 +22,8 @@ import kotlin.math.min
 
 /**
  * Football today. One row high: the single most important match. Two rows: the big games. Taller: the rest of today
- * joins them, and scorers stand under the scores. A tap opens that match, or the full list from the header.
+ * joins them, scorers stand under the scores, and big stories take the room that is left. A tap on a score opens the match,
+ * one on a team the team, and one on the header the full list.
  */
 object MatchRender {
     /** A match card with the gap under it: as designed, squeezed to get three into a two-row widget, and at most. */
@@ -31,6 +34,13 @@ object MatchRender {
     private const val COMPACT_H = 118f
     /** The line of scorers that a match being played or just over gets below it. */
     private const val SCORERS = 14f
+    /** A headline on two lines, in the room that the matches leave free. */
+    private const val STORY = 39f
+    private const val STORY_GAP = 5f
+    /** What the only match of the day needs before anything else may share the widget with it. */
+    private const val FEATURE = 100f
+    /** Half the width of the score between two teams, which opens the match instead of a team. */
+    private const val MIDDLE = 37f
 
     private fun top(style: Style) = if (style == Style.TRANSPARENT) 5f else 12f
     private fun bottom(style: Style) = if (style == Style.TRANSPARENT) 3f else 9f
@@ -42,7 +52,7 @@ object MatchRender {
         return max((room / ROW).toInt(), min(3, (room / ROW_TIGHT).toInt())).coerceIn(1, 14)
     }
 
-    fun render(ctx: Context, w: Float, h: Float, style: Style, all: List<Match>, taste: Taste, fetchedAt: Long, busy: Boolean, now: Long): Rendered {
+    fun render(ctx: Context, w: Float, h: Float, style: Style, all: List<Match>, taste: Taste, news: List<Story>, fetchedAt: Long, busy: Boolean, now: Long): Rendered {
         val p = Pane(ctx, w, h, style, maxPixels = 750_000f) // small badges and text turn soft at the usual cap
         p.background()
         val fmt = TimeFmt(ctx, TimeFmt.displayZone(ctx))
@@ -53,7 +63,7 @@ object MatchRender {
             val m = shown.firstOrNull()
             if (m == null) empty(p, all, taste, fetchedAt, busy, now, fmt)
             else feature(p, m, now, fmt, fresh, 0f, h)
-            return p.done(describe(shown, now, fmt), if (m == null) Act.Matches else Act.OpenMatch(m.id))
+            return p.done(describe(shown, emptyList(), now, fmt), if (m == null) Act.Matches else Act.OpenMatch(m.id))
         }
 
         val pad = p.pad
@@ -83,26 +93,70 @@ object MatchRender {
         val y0 = top(style) + HEADER + 7f
         val avail = h - bottom(style) - y0
         val rows = layout(shown, avail)
+        val extra = rows.sumOf { it.second.toDouble() }.toFloat()
+        // Matches come first: only what they don't need goes to the news.
+        val need = when (rows.size) {
+            0 -> 50f
+            1 -> FEATURE + 13f * max(shown[0].scorers(true).size, shown[0].scorers(false).size)
+            else -> rows.size * ROW - 4f + extra
+        }
+        val told = news.take(((avail - need - STORY_GAP) / STORY).toInt().coerceAtLeast(0))
+        val room = if (told.isEmpty()) avail else avail - told.size * STORY - STORY_GAP
         when (rows.size) {
-            0 -> empty(p, all, taste, fetchedAt, busy, now, fmt)
+            0 -> empty(p, all, taste, fetchedAt, busy, now, fmt, if (told.isEmpty()) h / 2 else y0 + room / 2)
             1 -> {
-                val card = RectF(edge(p), y0, w - edge(p), y0 + avail)
+                val card = RectF(edge(p), y0, w - edge(p), y0 + room)
                 card(p, shown[0], card, now, taste.favourite(shown[0]))
-                feature(p, shown[0], now, fmt, fresh, y0, avail)
-                p.hit(0f, y0, w, h - y0, Act.OpenMatch(shown[0].id))
+                p.hit(0f, y0, w, room, Act.OpenMatch(shown[0].id))
+                feature(p, shown[0], now, fmt, fresh, y0, room)
             }
             else -> {
-                val extra = rows.sumOf { it.second.toDouble() }.toFloat()
-                val rowH = min(ROW_MAX, (avail + 4f - extra) / rows.size)
+                val rowH = min(ROW_MAX, (room + 4f - extra) / rows.size)
                 var y = y0
+                val teams = ArrayList<() -> Unit>()
                 for ((m, more) in rows) {
+                    val top = y
                     row(p, m, now, fmt, fresh, RectF(edge(p), y, w - edge(p), y + rowH + more - 4f), more, taste.favourite(m))
                     p.hit(0f, y, w, rowH + more, Act.OpenMatch(m.id))
+                    teams += {
+                        p.hit(0f, top, w / 2f - MIDDLE, rowH + more, Act.OpenTeam(m.home))
+                        p.hit(w / 2f + MIDDLE, top, w / 2f - MIDDLE, rowH + more, Act.OpenTeam(m.away))
+                    }
                     y += rowH + more
                 }
+                told.forEachIndexed { i, s -> p.hit(0f, h - bottom(style) - (told.size - i) * STORY, w, STORY, Act.ReadStory(s.link)) }
+                // On top of their rows, and last: a widget has only so many tap targets, and a match matters more than its teams.
+                teams.forEach { it() }
             }
         }
-        return p.done(describe(shown, now, fmt), Act.Matches)
+        told.forEachIndexed { i, s ->
+            val y = h - bottom(style) - (told.size - i) * STORY
+            story(p, s, y, now)
+            if (rows.size < 2) p.hit(0f, y, w, STORY, Act.ReadStory(s.link))
+        }
+        return p.done(describe(shown, told, now, fmt), Act.Matches)
+    }
+
+    /** The badge of the team it is about, how old it is and the headline, on two lines at most. */
+    private fun story(p: Pane, s: Story, y: Float, now: Long) {
+        val left = edge(p) + 6f
+        val size = 20f
+        s.teams.firstOrNull()?.let { badge(p, it, left, y + (STORY - size) / 2f, size) }
+        val x = left + size + 9f
+        val room = p.w - edge(p) - 4f - x
+        val tp = p.tp(11.8f, Ink.TEXT, 500)
+        val agoP = p.tp(11f, Ink.ACCENT, 620)
+        val ago = NewsRepo.ago(s.at, now)
+        val indent = agoP.measureText(ago) + 6f
+        var first = ""
+        val words = s.title.split(' ')
+        var used = 0
+        while (used < words.size && tp.measureText((first + " " + words[used]).trim()) <= room - indent) first = (first + " " + words[used++]).trim()
+        val rest = words.drop(used).joinToString(" ")
+        val base = y + STORY / 2f + if (rest.isEmpty()) 4.2f else -3f
+        p.text(ago, x, base, agoP)
+        p.text(first, x + indent, base, tp)
+        if (rest.isNotEmpty()) p.text(p.fit(rest, tp, room), x, base + 14.6f, tp)
     }
 
     /**
@@ -117,11 +171,11 @@ object MatchRender {
     }
 
     /** A day without matches, and when the next one is. */
-    private fun empty(p: Pane, all: List<Match>, taste: Taste, fetchedAt: Long, busy: Boolean, now: Long, fmt: TimeFmt) {
-        if (busy || (all.isEmpty() && fetchedAt == 0L)) return p.message("Loading matches\u2026")
-        val next = MatchPick.next(all, taste, now) ?: return p.message("No matches today", "Tap for the full list")
+    private fun empty(p: Pane, all: List<Match>, taste: Taste, fetchedAt: Long, busy: Boolean, now: Long, fmt: TimeFmt, middle: Float = p.h / 2) {
+        if (busy || (all.isEmpty() && fetchedAt == 0L)) return p.message("Loading matches\u2026", middle = middle)
+        val next = MatchPick.next(all, taste, now) ?: return p.message("No matches today", "Tap for the full list", middle)
         val at = listOf(fmt.dayOrDate(next.at, now), if (next.timeKnown) fmt.time(next.at) else "").filter { it.isNotEmpty() }.joinToString(" ")
-        p.message("No matches today", p.fit("Next: ${next.home.short} \u2013 ${next.away.short}, $at", p.tp(11f, p.text2), p.w - 2 * p.pad))
+        p.message("No matches today", p.fit("Next: ${next.home.short} \u2013 ${next.away.short}, $at", p.tp(11f, p.text2), p.w - 2 * p.pad), middle)
     }
 
     /** Gold while it is being played, green once it is over, and the theme's own colour before. */
@@ -149,7 +203,9 @@ object MatchRender {
         else -> fmt.dayOrDate(m.at, now)
     }
 
-    private fun dayBefore(m: Match, now: Long, fmt: TimeFmt) = if (fmt.date(m.at).isBefore(fmt.date(now))) " \u00B7 ${fmt.weekday(m.at)}" else ""
+    private fun dayBefore(m: Match, now: Long, fmt: TimeFmt) = fmt.date(m.at).let { d ->
+        if (d < fmt.date(now).minusDays(6)) " \u00B7 ${fmt.dayOrDate(m.at, now)}" else if (d < fmt.date(now)) " \u00B7 ${fmt.weekday(m.at)}" else ""
+    }
 
     private fun caption(m: Match) = if (m.round > 0) "${m.comp.name} \u00B7 ${m.stage}" else m.comp.name
 
@@ -266,6 +322,8 @@ object MatchRender {
                 p.c.restore()
             }
             badge(p, s, x - size / 2, y0, size)
+            val reach = side + size / 2f + 8f
+            p.hit(if (home) 0f else p.w - reach, y, reach, hgt, Act.OpenTeam(s))
             val np = p.tp(12.5f, nameInk(p, m, home), 560)
             p.text(p.fit(s.short, np, (side - 4f) * 2f), x, y0 + size + 14f, np, Paint.Align.CENTER)
             val sp = p.tp(10.4f, p.text2, 480)
@@ -302,7 +360,7 @@ object MatchRender {
         return (if (words.size >= 2) "${words[0].first()}${words[1].first()}" else name.take(2)).uppercase()
     }
 
-    private fun describe(shown: List<Match>, now: Long, fmt: TimeFmt): String =
-        if (shown.isEmpty()) "Matches, nothing to show"
-        else "Matches: " + shown.joinToString("; ") { "${it.home.short} ${centre(it, now, fmt)} ${it.away.short} ${status(it, now, fmt, true)}".trim() }
+    private fun describe(shown: List<Match>, told: List<Story>, now: Long, fmt: TimeFmt): String =
+        (if (shown.isEmpty()) "Matches, nothing to show"
+        else "Matches: " + shown.joinToString("; ") { "${it.home.short} ${centre(it, now, fmt)} ${it.away.short} ${status(it, now, fmt, true)}".trim() }) + told.joinToString("") { ". ${it.title}" }
 }

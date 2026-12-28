@@ -23,6 +23,7 @@ class LinkActivity : Activity() {
             when (seg.firstOrNull()) {
                 "event" -> openEvent(seg[1].toLong(), seg[2].toLong(), seg[3].toLong())
                 "add" -> addEvent()
+                "story" -> openStory(this, intent.data?.getQueryParameter("u").orEmpty())
                 "alarms" -> startFirst(Intent(AlarmClock.ACTION_SHOW_ALARMS))
             }
         }.onFailure { Log.w(TAG, "link failed: ${intent.data}", it) }

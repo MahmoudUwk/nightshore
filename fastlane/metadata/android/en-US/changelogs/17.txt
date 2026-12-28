@@ -1,0 +1,2 @@
+- Tap a team, on the widget or anywhere else, to see its place in every competition, the tables, its matches and its news. Tapping the score still opens the match.
+- Football news: a News tab with your teams' stories and the big ones. They also fill free room on the widget; turn that off under Widgets, Matches.
