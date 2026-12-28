@@ -212,7 +212,7 @@ private val ENTRIES = listOf(
         "Add to home screen" to WeatherReceiver::class.java, "Add strip" to WeatherStripReceiver::class.java),
     Entry(Kind.MATCHES, "Matches", "Your teams and the biggest football games, live.", 166f,
         "Add to home screen" to MatchesReceiver::class.java),
-    Entry(Kind.BIG, "Big games", "Only the events everyone talks about, in every sport but football: finals, title fights and majors.", 190f,
+    Entry(Kind.BIG, "Big games", "Only the events everyone talks about, in every sport but football: finals, title fights, majors and the NBA\u2019s top teams.", 190f,
         "Add to home screen" to BigGamesReceiver::class.java),
     Entry(Kind.PULSE, "Pulse", "Battery, power, temp, RAM & CPU.", 166f,
         "Add to home screen" to PulseReceiver::class.java),

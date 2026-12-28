@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 (2026-12-28)
+More for the **Big games** widget:
+- **NBA in the regular season**: when two of the five best teams of the moment meet on national TV, about once a week, up to a month ahead. In the playoffs, every game of the conference finals now counts, not only a Game 7.
+- **Boxing**: the fights that ESPN's boxing editors mark as key dates, heavyweight title fights, and the main fight of pay-per-view and Netflix cards. The source has days but no starting times or results.
+- **Muay Thai**: ONE Championship's monthly Fight Nights and big arena shows, from the calendar it publishes for subscribing. That calendar can be late when a date changes.
+- **MMA** is the new name of the UFC switch, and one-off star events such as Rousey against Carano count too.
+
 ## 0.7.0 (2026-12-28)
 - **New widget: Big games.** The events that everyone talks about, in every sport but football, which has its own widget. It leads with the next one and the days left to wait, turns into a scoreboard while it is on, and lists what follows.
 - Fixed rules decide what counts, about 65 events a year:

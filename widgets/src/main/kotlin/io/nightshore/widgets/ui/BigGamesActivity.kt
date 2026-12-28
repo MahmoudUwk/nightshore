@@ -187,7 +187,7 @@ private fun BigGamesSheet(openId: String?, onDismiss: () -> Unit) {
                 }
                 item(key = "what") {
                     Text(
-                        "Only finals, title fights, majors and a few classics make this list. Later rounds are added once their dates are set. Football has its own widget.",
+                        "Only finals, title fights, majors, top-of-the-table NBA games and a few classics make this list. Later rounds are added once their dates are set. Football has its own widget.",
                         color = Ui.text2, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = Ui.inter, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 28.dp),
                     )
                 }
@@ -245,9 +245,10 @@ private fun BigCard(g: BigGame, now: Long, fmt: TimeFmt, badgeRev: Int, open: Bo
             Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Fact("Where", g.venue)
                 Fact("TV in the US", g.tv)
+                if (g.sport == Sport.MUAY_THAI) Fact("Note", "The date is from ONE\u2019s own calendar, which can be late with changes.")
                 Row(Modifier.padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!on && !done) CardAction("Add to calendar") { addToCalendar(ctx, g, fmt) }
-                    if (BigGameRepo.trusted(g.link)) CardAction("Open on ESPN") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(g.link))) } }
+                    if (BigGameRepo.trusted(g.link)) CardAction(if ("onefc" in g.link) "Open on ONE" else "Open on ESPN") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(g.link))) } }
                 }
             }
         }
@@ -277,7 +278,7 @@ private fun CardAction(label: String, onClick: () -> Unit) = Box(
 /** Hands the event to the calendar app, which shows it before anything is saved. Without a time it is an all-day event. */
 private fun addToCalendar(ctx: Context, g: BigGame, fmt: TimeFmt) {
     val i = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
-        .putExtra(CalendarContract.Events.TITLE, listOf(g.title, g.pairing()).filter { it.isNotEmpty() }.joinToString(": "))
+        .putExtra(CalendarContract.Events.TITLE, listOf(g.title, g.pairing().takeIf { it != g.title }.orEmpty()).filter { it.isNotEmpty() }.joinToString(": "))
         .putExtra(CalendarContract.Events.EVENT_LOCATION, g.venue)
     if (g.timeKnown) i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, g.at).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, g.ended())
     else {

@@ -20,11 +20,13 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** [ink] tints a sport's mark; [hours] is how long one of its games can take. */
 enum class Sport(val label: String, val ink: Int, val hours: Float) {
     AMERICAN_FOOTBALL("American football", 0xFFD9A06B.toInt(), 4.5f), BASKETBALL("Basketball", 0xFFF0975A.toInt(), 3.2f), HOCKEY("Ice hockey", 0xFF8CCBF2.toInt(), 3.5f),
-    BASEBALL("Baseball", 0xFFEE8B8B.toInt(), 4.5f), FIGHTS("UFC", 0xFFF0707A.toInt(), 5f), RACING("Motor racing", 0xFFF3C94B.toInt(), 3f),
+    BASEBALL("Baseball", 0xFFEE8B8B.toInt(), 4.5f), FIGHTS("MMA", 0xFFF0707A.toInt(), 5f), BOXING("Boxing", 0xFFE79AC0.toInt(), 6f),
+    MUAY_THAI("Muay Thai", 0xFFF2B36B.toInt(), 5f), RACING("Motor racing", 0xFFF3C94B.toInt(), 3f),
     TENNIS("Tennis", 0xFFCFE26A.toInt(), 5.5f), GOLF("Golf", 0xFF7EE0B5.toInt(), 12f), RUGBY("Rugby", 0xFFB9A5F2.toInt(), 2.3f), CRICKET("Cricket", 0xFF9BB4E8.toInt(), 9f),
 }
 
@@ -47,7 +49,7 @@ class BigGame(
     fun date(zone: ZoneId): LocalDate = Instant.ofEpochMilli(at).atZone(if (timeKnown) zone else BigGameRepo.EASTERN).toLocalDate()
 
     fun running(now: Long): Boolean = state == MatchState.LIVE || (state == MatchState.PRE && timeKnown && now >= at && now - at < length)
-    fun over(now: Long): Boolean = state == MatchState.POST || (state == MatchState.PRE && now - at >= if (timeKnown) length else 36 * 3_600_000L)
+    fun over(now: Long): Boolean = state == MatchState.POST || (state == MatchState.PRE && now - at >= if (timeKnown) length else 18 * 3_600_000L)
 
     /** About when it ended, for sorting out what is still news. */
     fun ended(): Long = at + if (timeKnown) length else 24 * 3_600_000L
@@ -57,8 +59,8 @@ class BigGame(
 }
 
 /**
- * The biggest events of every sport but football, from ESPN's public scoreboards. Which ones count is decided here by fixed
- * rules, about 65 a year, and not by anyone's ranking: see [FEEDS]. Fetched only while the widget is placed or its list is open.
+ * The biggest events of every sport but football, mostly from ESPN's public scoreboards. Which ones count is decided here by
+ * fixed rules: see [FEEDS]. Fetched only while the widget is placed or its list is open.
  */
 object BigGameRepo {
     private const val BASE = "https://site.api.espn.com/apis/site/v2/sports"
@@ -113,11 +115,13 @@ object BigGameRepo {
         return games.map { g -> fill(f, Pick(e, contest(e, g.contest), g.title, g.detail, g.at, g.timeKnown, g.id), now) }
     }
 
-    internal fun ask(f: Feed, period: String, now: Long): List<BigGame> = f.pick(events("$BASE/${f.path}/scoreboard?dates=$period&limit=400", f)).map { fill(f, it, now) }
+    internal fun ask(f: Feed, period: String, now: Long): List<BigGame> = f.load?.invoke(f, now) ?: f.pick(events("$BASE/${f.path}/scoreboard?dates=$period&limit=400", f)).map { fill(f, it, now) }
 
     private fun stale(f: File, period: String, now: Long, force: Boolean): Boolean {
         val age = now - f.lastModified()
         if (!f.exists() || age < 0) return true
+        // A whole schedule at once: a game on it is followed by itself while it is on.
+        if (period == WHOLE) return age > if (force) HOUR else DAY
         val near = read(f).any { it.at - now < 36 * HOUR && now - it.ended() < 6 * HOUR }
         val first = if (period.length == 6) LocalDate.of(period.take(4).toInt(), period.drop(4).toInt(), 1) else LocalDate.of(period.toInt(), 1, 1)
         val soon = first.atStartOfDay(EASTERN).toInstant().toEpochMilli() - now < 35 * DAY
@@ -133,7 +137,7 @@ object BigGameRepo {
         lock.withLock {
             val now = System.currentTimeMillis()
             var any = false
-            for ((key, games) in running.groupBy { it.feed to it.event }) {
+            for ((key, games) in running.filter { '/' in it.feed }.groupBy { it.feed to it.event }) {
                 val f = FEEDS.firstOrNull { it.path == key.first } ?: continue
                 val file = dir(ctx).listFiles().orEmpty().firstOrNull { d -> read(d).any { it.id == games[0].id } } ?: continue
                 if (f.sport == Sport.TENNIS && now - Prefs(ctx).sp.getLong("big_tennis_at", 0L) in 0 until 5 * 60_000L) continue
@@ -163,13 +167,16 @@ object BigGameRepo {
     internal class Feed(
         val path: String, val sport: Sport, val series: String, val months: Set<Int>?, val years: (Int) -> Boolean = { true },
         /** Names of events whose contents are needed; those of others are skipped unread, which for golf saves megabytes. */
-        val open: Regex? = null, val pick: (List<JSONObject>) -> List<Pick>,
+        val open: Regex? = null, val pick: (List<JSONObject>) -> List<Pick> = { emptyList() },
+        /** For what is not on a scoreboard: reads its own source, in the [months] given. */
+        val load: ((Feed, Long) -> List<BigGame>)? = null,
     ) {
         fun file(period: String) = "${path.replace('/', '-')}_$period.json"
 
         fun periods(now: Long): List<String> {
             fun month(ms: Long) = YearMonth.from(Instant.ofEpochMilli(ms).atZone(EASTERN))
             val first = month(now - 2 * DAY)
+            if (load != null) return if (months == null || month(now).monthValue in months) listOf(WHOLE) else emptyList()
             if (months == null) return listOf(first.year, month(now + 300 * DAY).year).distinct().filter(years).map { "$it" }
             // A sport that is on all year is only worth looking a few months ahead.
             return (0L..if (months.size == 12) 3L else 10L).map { first.plusMonths(it) }.filter { it.monthValue in months && years(it.year) }.map { "%04d%02d".format(it.year, it.monthValue) }
@@ -194,11 +201,13 @@ object BigGameRepo {
     private const val LAST_TWO = "(East|West)(?:ern)?(?: Conf\\w*)? Finals? - Game 7"
     private val GOLD: Pair<String, ((MatchResult) -> String)?> = "(?i)gold medal|(?<!quarter|semi|quarter-|semi-)\\bfinal\\b|championship( game)?$" to { _ -> "Final" }
     private val ALL_YEAR = (1..12).toSet()
+    private const val WHOLE = "all"
 
     internal val FEEDS: List<Feed> = listOf(
         Feed("football/nfl", Sport.AMERICAN_FOOTBALL, "NFL", setOf(1, 2), pick = rounds("^Super Bowl.*" to null, "^(AFC|NFC) Championship" to { it.value })),
         Feed("football/college-football", Sport.AMERICAN_FOOTBALL, "College football", setOf(1), pick = rounds("Playoff National Championship" to { _ -> "National Championship" })),
-        Feed("basketball/nba", Sport.BASKETBALL, "NBA", setOf(5, 6), pick = rounds("^NBA Finals.*" to null, LAST_TWO to { "${it.groupValues[1]} Finals, Game 7" })),
+        Feed("basketball/nba", Sport.BASKETBALL, "NBA", setOf(5, 6), pick = rounds("^NBA Finals.*" to null, "(East|West)(?:ern)?(?: Conf\\w*)? Finals - (Game \\d)" to { "${it.groupValues[1]} Finals, ${it.groupValues[2]}" })),
+        Feed("basketball/nba", Sport.BASKETBALL, "NBA", setOf(11, 12, 1, 2, 3, 4), load = ::topTeams),
         Feed("basketball/mens-college-basketball", Sport.BASKETBALL, "College basketball", setOf(4), pick = rounds("^NCAA.*National Championship$" to { _ -> "March Madness final" })),
         Feed("basketball/fiba", Sport.BASKETBALL, "Basketball World Cup", setOf(8, 9), { it % 4 == 3 }, pick = rounds(GOLD)),
         Feed("basketball/mens-olympics-basketball", Sport.BASKETBALL, "Olympic basketball", setOf(7, 8), { it % 4 == 0 }, pick = rounds(GOLD)),
@@ -208,6 +217,9 @@ object BigGameRepo {
         Feed("baseball/mlb", Sport.BASEBALL, "MLB", setOf(10, 11), pick = rounds("^World Series.*" to null, "([AN]LCS).*Game 7" to { "${it.groupValues[1]}, Game 7" })),
         Feed("baseball/world-baseball-classic", Sport.BASEBALL, "World Baseball Classic", setOf(3), pick = rounds(GOLD)),
         Feed("mma/ufc", Sport.FIGHTS, "UFC", ALL_YEAR, open = Regex("^UFC \\d+"), pick = ::fights),
+        Feed("mma/mvp", Sport.FIGHTS, "MMA", null, pick = { l -> l.map { e -> pick(e, e.contests().lastOrNull(), e.str("name").substringBefore(':')) } }),
+        Feed("boxing", Sport.BOXING, "Boxing", null, load = ::boxing),
+        Feed("one", Sport.MUAY_THAI, "ONE Championship", null, load = ::oneChampionship),
         Feed("racing/f1", Sport.RACING, "Formula 1", null, pick = ::grandsPrix),
         Feed("racing/irl", Sport.RACING, "IndyCar", setOf(5), pick = { races(it, "Indianapolis 500") }),
         Feed("racing/nascar-premier", Sport.RACING, "NASCAR", setOf(2), pick = { races(it, "Daytona 500") }),
@@ -218,6 +230,97 @@ object BigGameRepo {
         Feed("cricket/8039", Sport.CRICKET, "Cricket World Cup", null, { it % 4 == 3 }, pick = ::cricket),
         Feed("cricket/8604", Sport.CRICKET, "T20 World Cup", null, { it % 2 == 0 }, pick = ::cricket),
     )
+
+    /**
+     * The regular season has 1,230 games, so only the summits count: two of the five best teams of the moment, on national
+     * television, in the coming month. Which five changes with the standings.
+     */
+    private fun topTeams(f: Feed, now: Long): List<BigGame> {
+        fun json(url: String) = MatchRepo.get(url) { s -> JsonReader(s.bufferedReader()).use { MatchRepo.tree(it, setOf("links", "tickets", "leaders", "seasons")) } as JSONObject }
+        val best = json("https://site.api.espn.com/apis/v2/sports/${f.path}/standings").optJSONArray("children").objects().flatMap { it.optJSONObject("standings")?.optJSONArray("entries").objects() }.map { e ->
+            val stats = e.optJSONArray("stats").objects().associate { it.str("name") to (it.str("value").toFloatOrNull() ?: 0f) }
+            Triple(e.getJSONObject("team").str("id"), stats["winPercent"] ?: 0f, (stats["wins"] ?: 0f) + (stats["losses"] ?: 0f))
+        }.sortedByDescending { it.second }.take(5)
+        // In the first weeks the standings mean little.
+        if (best.size < 5 || best.any { it.third < 12 }) return emptyList()
+        val rank = best.withIndex().associate { (i, t) -> t.first to i + 1 }
+        return best.flatMap { json("$BASE/${f.path}/teams/${it.first}/schedule").optJSONArray("events").objects() }.distinctBy { it.str("id") }.mapNotNull { e ->
+            val c = e.contests().firstOrNull() ?: return@mapNotNull null
+            val places = c.optJSONArray("competitors").objects().sortedBy { it.str("homeAway") != "home" }.mapNotNull { rank[it.str("id")] }
+            val at = instant(c.str("date"))
+            if (places.size < 2 || at < now - 2 * DAY || at > now + 31 * DAY || national(c).none { it != "NBA TV" && it != "NBA League Pass" }) null
+            else fill(f, pick(e, c, "", "No. ${places[0]} v no. ${places[1]} in the NBA"), now).titled { it.pairing() }
+        }.filter { it.title.isNotEmpty() }
+    }
+
+    private fun national(c: JSONObject) = c.optJSONArray("broadcasts").objects().filter { (it.optJSONObject("market")?.str("type") ?: it.str("market")).equals("national", ignoreCase = true) }.flatMap(::channels)
+
+    private fun channels(b: JSONObject): List<String> = b.optJSONArray("names")?.let { n -> (0 until n.length()).map { n.getString(it) } } ?: listOfNotNull(b.optJSONObject("media")?.str("shortName")?.ifEmpty { null })
+
+    private fun BigGame.titled(title: (BigGame) -> String) = BigGame(id, sport, title(this), series, detail, at, timeKnown, state, clock, rivals, result, venue, tv, link, feed, event, contest)
+
+    private val WEIGHT = Regex("((?:women['\u2019]s )?(?:junior |super |light )?(?:straw|fly|bantam|feather|light|welter|middle|cruiser|heavy)weight)s?")
+    private val FIGHT = Regex("(.+?) vs\\. (.+?), \\d+ rounds, (.*)")
+
+    /**
+     * ESPN keeps one page with every fight, and picks the "key dates" itself. Those count, and so do heavyweight title fights
+     * and the main fight of a pay-per-view or Netflix card. The page has days but no hours, and no results.
+     */
+    private fun boxing(f: Feed, now: Long): List<BigGame> {
+        val page = MatchRepo.get("https://content.core.api.espn.com/v1/sports/news/12508267") { s -> JSONObject(s.bufferedReader().readText()) }.getJSONArray("headlines").getJSONObject(0)
+        fun plain(s: String) = android.text.Html.fromHtml(s, android.text.Html.FROM_HTML_MODE_LEGACY).toString().replace(Regex("\\s+"), " ").trim()
+        val html = page.getString("story")
+        val written = Instant.ofEpochMilli(instant(page.str("lastModified"))).atZone(EASTERN).toLocalDate()
+        val out = LinkedHashMap<String, BigGame>()
+        fun add(head: String, fight: String) {
+            // "Feb. 27: Atlanta, Georgia (TNT and DAZN)" and "Jaron Ennis vs. Josh Kelly, 12 rounds, for Ennis' WBO and WBA junior middleweight titles"
+            val (month, day, rest) = Regex("^([A-Z][a-z]{2})[a-z]*\\.? (\\d+): (.*)").find(head)?.destructured ?: return
+            val (one, two, stake) = FIGHT.find(fight.substringAfter("Title fight:").replace(Regex("[\"\u201C][^\"\u201D]*[\"\u201D] ?"), "").trim())?.destructured ?: return
+            if (one.contains("TBA") || two.contains("TBA")) return
+            val m = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec").indexOf(month) + 1
+            // The page names no years. A month well behind the day it was written is next year's.
+            val date = runCatching { LocalDate.of(written.year, m, day.toInt()) }.getOrNull()?.let { if (it < written.minusDays(60)) it.plusYears(1) else it } ?: return
+            val weight = WEIGHT.find(stake)?.groupValues?.get(1).orEmpty().replaceFirstChar { it.uppercase() }
+            val title = fight.startsWith("Title fight") || " title" in stake
+            fun rival(name: String) = Rival(Side("box-" + TeamDirectory.plain(name).replace(Regex("[^a-z]"), ""), name, name.substringAfter(' ', name), ""), "", false)
+            val rivals = listOf(rival(one), rival(two))
+            val id = "box-$date-${rivals[0].side.id}"
+            out.putIfAbsent(id, BigGame(
+                id, f.sport, "${rivals[0].side.short} v ${rivals[1].side.short}", f.series, if (title) "$weight title".trim() else weight, date.atTime(12, 0).atZone(EASTERN).toInstant().toEpochMilli(), false,
+                MatchState.PRE, "", rivals, "", rest.substringBefore(" ("), rest.substringAfter(" (", "").substringBefore(')').replace(" and ", ", "), "https://www.espn.com/boxing/story/_/id/12508267/boxing-schedule", f.path, id, "",
+            ))
+        }
+        val items = Regex("<li>(.*?)</li>", RegexOption.DOT_MATCHES_ALL)
+        items.findAll(html.substringAfter("Key dates", "").substringBefore("<h2")).forEach { li -> plain(li.groupValues[1]).let { add(it.substringBefore(" -- "), it.substringAfter(" -- ", "")) } }
+        for (card in html.substringAfter("Full schedule", "").split("<h3>").drop(1)) {
+            val head = plain(card.substringBefore("</h3>"))
+            val fights = items.findAll(card.substringBefore("<h2")).map { plain(it.groupValues[1]) }.toList()
+            if ("PPV" in head || "Netflix" in head) fights.firstOrNull()?.let { add(head, it) }
+            fights.filter { it.startsWith("Title fight") && Regex("(?<!light |women's )heavyweight title").containsMatchIn(it) }.forEach { add(head, it) }
+        }
+        if (out.isEmpty()) error("no fights on the page")
+        return out.values.filter { it.at > now - 2 * DAY }
+    }
+
+    /** ONE's calendar has had this date wrong since November, against its own event page. Used only while it still says so. */
+    private val MOVED = mapOf("ONE Fight Night 51" to ("20270109T0200" to "2027-01-30T02:00:00Z"))
+
+    /** The home of Muay Thai, from the calendar it publishes for subscribing: the monthly Fight Nights and the big arena shows, not the weekly cards. */
+    private fun oneChampionship(f: Feed, now: Long): List<BigGame> {
+        val text = MatchRepo.get("https://calendar.onefc.com/ONE-Championship-events.ics") { s -> s.bufferedReader().readText() }.replace(Regex("\r?\n[ \t]"), "")
+        val events = text.split("BEGIN:VEVENT").drop(1)
+        if (events.isEmpty()) error("the calendar is empty")
+        return events.mapNotNull { e ->
+            fun field(k: String) = Regex("^$k(?:;[^:\r\n]*)?:(.*)$", RegexOption.MULTILINE).find(e)?.groupValues?.get(1)?.trim().orEmpty().replace("\\,", ",").replace("\\;", ";")
+            val name = field("SUMMARY")
+            if (!Regex("^ONE( Fight Night \\d+|:? ?\\d{3}\\b|: ).*").matches(name) || field("STATUS") == "CANCELLED") return@mapNotNull null
+            val start = field("DTSTART")
+            val at = MOVED[name]?.takeIf { start.startsWith(it.first) }?.let { instant(it.second) }
+                ?: runCatching { java.time.LocalDateTime.parse(start.take(13) + "00", DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull() ?: return@mapNotNull null
+            val id = "one-" + name.lowercase().replace(Regex("[^a-z0-9]+"), "-")
+            BigGame(id, f.sport, name, f.series, "Muay Thai and MMA", at, true, MatchState.PRE, "", emptyList(), "", field("LOCATION"), "", field("URL").takeIf { trusted(it) }.orEmpty(), f.path, id, "")
+        }.filter { it.at > now - 2 * DAY && it.at < now + 200 * DAY }
+    }
 
     /** The numbered events, by the fight they are named after, which is also the last on the card. */
     private fun fights(events: List<JSONObject>): List<Pick> = events.filter { Regex("^UFC \\d+").containsMatchIn(it.str("name")) }.map { e ->
@@ -399,14 +502,14 @@ object BigGameRepo {
                 state == MatchState.LIVE -> if (figure.isEmpty()) "$first leads" else "$first leads at $figure"
                 else -> ""
             },
-            venue = venue, tv = c?.optJSONArray("broadcasts").objects().flatMap { b -> b.optJSONArray("names").let { n -> (0 until (n?.length() ?: 0)).map { n!!.getString(it) } } }.distinct().take(3).joinToString(", "),
-            link = e.optJSONArray("links").objects().map { it.str("href") }.firstOrNull { trusted(it) }.orEmpty(),
+            venue = venue, tv = c?.let { x -> national(x).ifEmpty { x.optJSONArray("broadcasts").objects().flatMap(::channels) } }.orEmpty().distinct().take(3).joinToString(", "),
+            link = e.optJSONArray("links").objects().map { it.str("href") }.firstOrNull { trusted(it) } ?: if (f.path == "basketball/nba") "https://www.espn.com/nba/game/_/gameId/${e.str("id")}" else "",
             feed = f.path, event = e.str("id"), contest = c?.str("id").orEmpty(),
         )
     }
 
-    /** ESPN sends cricket to its Indian site. A tap must never open anything else. */
-    fun trusted(link: String) = link.startsWith("https://www.espn.com/") || link.startsWith("https://www.espn.in/")
+    /** ESPN sends cricket to its Indian site. A tap must never open anything else than the sources themselves. */
+    fun trusted(link: String) = link.startsWith("https://www.espn.com/") || link.startsWith("https://www.espn.in/") || link.startsWith("https://watch.onefc.com/")
 
     private fun rivals(f: Feed, c: JSONObject?, state: MatchState): List<Rival> {
         val two = c?.optJSONArray("competitors").objects()
@@ -423,7 +526,7 @@ object BigGameRepo {
             val score = if (f.sport == Sport.FIGHTS || state == MatchState.PRE || state == MatchState.OFF) "" else sets ?: (o.optJSONObject("score")?.str("displayValue") ?: o.str("score")).substringBefore(" (")
             val key = "${f.path.substringAfter('/')}-${o.str("id")}" // team numbers start over in every league
             Rival(
-                Side(key, full, short, t?.str("logo") ?: a?.optJSONObject("flag")?.str("href").orEmpty(), if (t == null) 0 else TeamColors.pick(t.str("color"), t.str("alternateColor"))),
+                Side(key, full, short, t?.let { x -> x.str("logo").ifEmpty { x.optJSONArray("logos").objects().firstOrNull()?.str("href").orEmpty() } } ?: a?.optJSONObject("flag")?.str("href").orEmpty(), if (t == null) 0 else TeamColors.pick(t.str("color"), t.str("alternateColor"))),
                 score, o.optString("winner") == "true",
             )
         }
