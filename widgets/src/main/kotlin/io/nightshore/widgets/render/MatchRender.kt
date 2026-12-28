@@ -37,8 +37,8 @@ object MatchRender {
     /** A headline on two lines, in the room that the matches leave free. */
     private const val STORY = 39f
     private const val STORY_GAP = 5f
-    /** What the only match of the day needs before anything else may share the widget with it. */
-    private const val FEATURE = 100f
+    /** With more room than stories, they stand a little further apart, up to this. */
+    private const val STORY_MAX = 52f
     /** Half the width of the score between two teams, which opens the match instead of a team. */
     private const val MIDDLE = 37f
 
@@ -97,13 +97,17 @@ object MatchRender {
         // Matches come first: only what they don't need goes to the news.
         val need = when (rows.size) {
             0 -> 50f
-            1 -> FEATURE + 13f * max(shown[0].scorers(true).size, shown[0].scorers(false).size)
             else -> rows.size * ROW - 4f + extra
         }
         val told = news.take(((avail - need - STORY_GAP) / STORY).toInt().coerceAtLeast(0))
         val room = if (told.isEmpty()) avail else avail - told.size * STORY - STORY_GAP
-        when (rows.size) {
-            0 -> empty(p, all, taste, fetchedAt, busy, now, fmt, if (told.isEmpty()) h / 2 else y0 + room / 2)
+        // One match has the widget to itself only when there is no news to share it with.
+        val alone = rows.size == 1 && told.isEmpty()
+        val used = if (rows.isEmpty()) 50f else min(room, rows.size * ROW_MAX - 4f + extra)
+        val storyH = if (told.isEmpty()) 0f else min(STORY_MAX, (avail - used - STORY_GAP) / told.size)
+        fun storyY(i: Int) = h - bottom(style) - (told.size - i) * storyH
+        when (if (alone) 1 else if (rows.isEmpty()) 0 else 2) {
+            0 -> empty(p, all, taste, fetchedAt, busy, now, fmt, if (told.isEmpty()) h / 2 else y0 + (storyY(0) - y0) / 2)
             1 -> {
                 val card = RectF(edge(p), y0, w - edge(p), y0 + room)
                 card(p, shown[0], card, now, taste.favourite(shown[0]))
@@ -124,24 +128,23 @@ object MatchRender {
                     }
                     y += rowH + more
                 }
-                told.forEachIndexed { i, s -> p.hit(0f, h - bottom(style) - (told.size - i) * STORY, w, STORY, Act.ReadStory(s.link)) }
+                told.forEachIndexed { i, s -> p.hit(0f, storyY(i), w, storyH, Act.ReadStory(s.link)) }
                 // On top of their rows, and last: a widget has only so many tap targets, and a match matters more than its teams.
                 teams.forEach { it() }
             }
         }
         told.forEachIndexed { i, s ->
-            val y = h - bottom(style) - (told.size - i) * STORY
-            story(p, s, y, now)
-            if (rows.size < 2) p.hit(0f, y, w, STORY, Act.ReadStory(s.link))
+            story(p, s, storyY(i), storyH, now)
+            if (rows.isEmpty()) p.hit(0f, storyY(i), w, storyH, Act.ReadStory(s.link))
         }
         return p.done(describe(shown, told, now, fmt), Act.Matches)
     }
 
     /** The badge of the team it is about, how old it is and the headline, on two lines at most. */
-    private fun story(p: Pane, s: Story, y: Float, now: Long) {
+    private fun story(p: Pane, s: Story, y: Float, height: Float, now: Long) {
         val left = edge(p) + 6f
         val size = 20f
-        s.teams.firstOrNull()?.let { badge(p, it, left, y + (STORY - size) / 2f, size) }
+        s.teams.firstOrNull()?.let { badge(p, it, left, y + (height - size) / 2f, size) }
         val x = left + size + 9f
         val room = p.w - edge(p) - 4f - x
         val tp = p.tp(11.8f, Ink.TEXT, 500)
@@ -153,7 +156,7 @@ object MatchRender {
         var used = 0
         while (used < words.size && tp.measureText((first + " " + words[used]).trim()) <= room - indent) first = (first + " " + words[used++]).trim()
         val rest = words.drop(used).joinToString(" ")
-        val base = y + STORY / 2f + if (rest.isEmpty()) 4.2f else -3f
+        val base = y + height / 2f + if (rest.isEmpty()) 4.2f else -3f
         p.text(ago, x, base, agoP)
         p.text(first, x + indent, base, tp)
         if (rest.isNotEmpty()) p.text(p.fit(rest, tp, room), x, base + 14.6f, tp)

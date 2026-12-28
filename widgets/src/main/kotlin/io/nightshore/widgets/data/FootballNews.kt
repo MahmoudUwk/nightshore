@@ -70,9 +70,12 @@ object FootballNews {
     fun big(ctx: Context, taste: Taste, now: Long): List<Story> =
         choose(load(ctx) + followed(taste).flatMap { load(ctx, it) }, taste, now, 7 * DAY, perTeam = 4).sortedByDescending { it.at }
 
-    /** The few that fit on the widget, the biggest of the last day and a half first and no two about the same team. */
-    fun top(ctx: Context, taste: Taste, now: Long, count: Int = 3): List<Story> =
-        choose(load(ctx), taste, now, 36 * HOUR, perTeam = 1).take(count)
+    /**
+     * What the widget can fill its free room with, best first: one story for each team of the last day and a half, and only
+     * after those a second about the same team or an older one.
+     */
+    fun top(ctx: Context, taste: Taste, now: Long, count: Int = 9): List<Story> =
+        (choose(load(ctx), taste, now, 36 * HOUR, perTeam = 1) + choose(load(ctx), taste, now, 3 * DAY, perTeam = 3)).distinctBy { it.link }.take(count)
 
     private fun choose(all: List<Story>, taste: Taste, now: Long, maxAge: Long, perTeam: Int): List<Story> {
         val mine = if (taste.vip) emptySet() else taste.teams.map { it.id }.toSet()

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.2 (2026-12-28)
+- **Matches: news fills the free room.** With few matches on, a match keeps its normal size and football stories take the rest, as many as fit: up to nine in a tall widget. A match is only drawn large when there is no news to show, or **Football news** is off.
+
 ## 0.7.1 (2026-12-28)
 More for the **Big games** widget:
 - **NBA in the regular season**: when two of the five best teams of the moment meet on national TV, about once a week, up to a month ahead. In the playoffs, every game of the conference finals now counts, not only a Game 7.

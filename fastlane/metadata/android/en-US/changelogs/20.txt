@@ -1,0 +1,1 @@
+- Matches: when few matches are on, football news fills the free room instead of one match being stretched. Turn the news off under Widgets, Matches.
