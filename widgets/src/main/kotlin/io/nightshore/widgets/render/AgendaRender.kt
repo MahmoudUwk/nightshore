@@ -34,13 +34,13 @@ object AgendaRender {
         val all = data.events + data.upcoming
         val clearUntil = data.upcoming.firstOrNull()?.let { fmt.weekday(it.begin) }
 
-        // Header: countdown pill (tap = refresh) and the quick-add button.
+        // Header: countdown pill, which opens its event, and the quick-add button.
         val pillH = 26f
         val plusR = 13f
         val pillMax = w - 2 * pad - plusR * 2 - 10f
         nextPill(p, next, now, fmt, pad, top, pillH, pillMax, withTitle = true, clearUntil = clearUntil)
         Glyphs.plus(p, w - pad - plusR, top + pillH / 2, plusR)
-        p.hit(0f, 0f, w - pad - plusR * 2 - 6f, top + pillH + 4f, Act.Refresh)
+        p.hit(0f, 0f, w - pad - plusR * 2 - 6f, top + pillH + 4f, next?.let { Act.OpenEvent(it.id, it.begin, it.end, it.calendarId) } ?: Act.Refresh)
         p.hit(w - pad - plusR * 2 - 6f, 0f, plusR * 2 + 6f + pad, top + pillH + 4f, Act.AddEvent)
 
         val y0 = top + pillH + 7f
@@ -203,7 +203,7 @@ object HeroRender {
             }
         }
         val divX = pad + leftW + 6f
-        p.hit(0f, 0f, divX, top + 62f, if (wx == null && WeatherRepo.target(ctx) == null) Act.PickLocation else Act.Refresh)
+        p.hit(0f, 0f, divX, top + 62f, if (wx != null) Act.Hourly else if (WeatherRepo.target(ctx) == null) Act.PickLocation else Act.Refresh)
         if (!p.floating) p.c.drawLine(divX, top + 2f, divX, bottom - 2f, p.stroke(Ink.a(Ink.ACCENT, 0.13f), 0.8f, shadow = false))
 
         // ── Agenda column
@@ -223,6 +223,7 @@ object HeroRender {
         val all = data.events + data.upcoming
         Glyphs.plus(p, x1 - plusR, top + pillH / 2, plusR)
         p.hit(x1 - plusR * 2 - 8f, 0f, plusR * 2 + 8f + pad, top + pillH + 4f, Act.AddEvent)
+        next?.let { p.hit(divX, 0f, x1 - plusR * 2 - 8f - divX, top + pillH + 4f, Act.OpenEvent(it.id, it.begin, it.end, it.calendarId)) }
 
         val y0 = top + pillH + 7f
         if (all.isEmpty()) {

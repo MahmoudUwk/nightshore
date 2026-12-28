@@ -63,7 +63,9 @@ class Comp(val id: String, val slug: String, val name: String, val group: Group,
 }
 
 /** [tint] is the team's own colour as the feed gives it, or 0; see [TeamColors] for one that is fit to draw. */
-class Side(val id: String, val name: String, val short: String, val logo: String, val tint: Int = 0)
+class Side(val id: String, val name: String, val short: String, val logo: String, val tint: Int = 0) {
+    override fun toString() = "$id $name"
+}
 
 /** [home] says which team it counts for. [note] is " (pen)", " (og)" or empty. */
 class Goal(val home: Boolean, val who: String, val minute: String, val note: String = "")
@@ -324,10 +326,14 @@ object MatchRepo {
                 }.awaitAll()
             }
             val fifa = refreshFifa(ctx, taste, now, force)
+            cached = null
+            // Between two full copies of a day, only the competitions with something left to settle are asked again.
+            val open = if (force) emptyList() else stored(ctx).filter { it.unsettled(now) && now - it.at < 30 * HOUR }
+            val live = open.isNotEmpty() && live(ctx, open.filter { it.comp.slug.isEmpty() || espnDay(it.at) !in due }, taste, now)
             val failed = results.mapNotNull { it.exceptionOrNull() }
             failed.firstOrNull()?.let { Log.w(TAG, "ESPN: ${failed.size} of ${due.size} days failed: $it") }
             cached = null
-            if (due.isNotEmpty() && failed.size == due.size && !fifa) throw failed.first()
+            if (due.isNotEmpty() && failed.size == due.size && !fifa && !live) throw failed.first()
             if (due.isNotEmpty() || fifa) {
                 Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
                 Log.i(TAG, "Matches ok: ${due.size} days, fifa=$fifa, ${load(ctx).size} shown")
@@ -375,8 +381,9 @@ object MatchRepo {
         val age = now - f.lastModified()
         if (age < 0) return true
         return when {
-            day < 0 -> age > 10 * 60_000L && read(f).any { it.unsettled(now) }
-            day == 0 && read(f).any { it.unsettled(now) } -> age > if (force) 15_000L else 2 * 60_000L
+            // What is still open on these days is followed match by match; see [refresh].
+            day < 0 -> force && age > 10 * 60_000L && read(f).any { it.unsettled(now) }
+            day == 0 && force && read(f).any { it.unsettled(now) } -> age > 15_000L
             day == 0 -> age > if (force) 60_000L else 3 * HOUR
             else -> age > if (force) HOUR else 12 * HOUR
         }
@@ -384,30 +391,33 @@ object MatchRepo {
 
     /** The minute-by-minute path: only the competitions that [running] matches belong to, a few KB each. */
     suspend fun refreshLive(ctx: Context, running: List<Match>) = withContext(Dispatchers.IO) {
-        lock.withLock {
-            val now = System.currentTimeMillis()
-            val taste = Taste.load(ctx).unfiltered()
-            var any = false
-            for ((day, matches) in running.filter { it.comp.slug.isNotEmpty() }.groupBy { Instant.ofEpochMilli(it.at).atZone(ESPN_ZONE).toLocalDate() }) {
-                for (slug in matches.map { it.comp.slug }.distinct()) {
-                    runCatching {
-                        val fresh = espn("$ESPN/$slug/scoreboard?dates=${day.format(DAY)}&limit=200", taste).associateBy { it.id }
-                        val f = dayFile(ctx, day)
-                        val age = f.lastModified()
-                        write(f, read(f).map { fresh[it.id] ?: it })
-                        f.setLastModified(age) // the other competitions in this file are as old as they were
-                        any = true
-                    }.onFailure { Log.w(TAG, "live scores failed for $slug: $it") }
-                }
+        lock.withLock { live(ctx, running, Taste.load(ctx).unfiltered(), System.currentTimeMillis()) }
+        Unit
+    }
+
+    /** Needs [lock]. True when at least one competition answered. */
+    private fun live(ctx: Context, running: List<Match>, taste: Taste, now: Long): Boolean {
+        var any = false
+        for ((day, matches) in running.filter { it.comp.slug.isNotEmpty() }.groupBy { Instant.ofEpochMilli(it.at).atZone(ESPN_ZONE).toLocalDate() }) {
+            for (slug in matches.map { it.comp.slug }.distinct()) {
+                runCatching {
+                    val fresh = espn("$ESPN/$slug/scoreboard?dates=${day.format(DAY)}&limit=200", taste).associateBy { it.id }
+                    val f = dayFile(ctx, day)
+                    val age = f.lastModified()
+                    write(f, read(f).map { fresh[it.id] ?: it })
+                    f.setLastModified(age) // the other competitions in this file are as old as they were
+                    any = true
+                }.onFailure { Log.w(TAG, "live scores failed for $slug: $it") }
             }
-            running.map { it.comp }.filter { it.slug.isEmpty() }.distinct().takeIf { it.isNotEmpty() }?.let { comps ->
-                val f = fifaFile(ctx)
-                val age = f.lastModified()
-                if (fetchFifa(ctx, taste, comps, now - 12 * HOUR, now + 12 * HOUR, now)) { any = true; f.setLastModified(age) }
-            }
-            cached = null
-            if (any) Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
         }
+        running.map { it.comp }.filter { it.slug.isEmpty() }.distinct().takeIf { it.isNotEmpty() }?.let { comps ->
+            val f = fifaFile(ctx)
+            val age = f.lastModified()
+            if (fetchFifa(ctx, taste, comps, now - 12 * HOUR, now + 12 * HOUR, now)) { any = true; f.setLastModified(age) }
+        }
+        cached = null
+        if (any) Prefs(ctx).sp.edit().putLong("matches_at", now).apply()
+        return any
     }
 
     // --- ESPN -----------------------------------------------------------------------------------------------------
@@ -593,7 +603,7 @@ object MatchRepo {
         val on = read(f).any { it.unsettled(now) }
         val limit = when {
             !f.exists() || age < 0 -> 0L
-            on -> if (force) 15_000L else 2 * 60_000L
+            on && force -> 15_000L
             else -> if (force) 60_000L else 6 * HOUR
         }
         if (age in 0 until limit) return false

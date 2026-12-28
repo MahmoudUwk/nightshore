@@ -26,7 +26,7 @@ Lightweight, standalone Android home-screen widgets with dynamic Material You co
 
 ## Widgets
 
-Every widget supports **Clear**, **Glass** (adjustable opacity), and **Outline** styles; small icon animations are **off by default** (except Pulse's live dot & charging shimmer). Weather has a slow **living sky** behind it, which rests between scenes and in Battery Saver, and can be turned off.
+Every widget supports **Clear**, **Glass** (follows how bright your wallpaper is, or the opacity you choose), and **Outline** styles; small icon animations are **off by default** (except Pulse's live dot & charging shimmer). Weather has a slow **living sky** behind it, which rests between scenes and in Battery Saver, and can be turned off.
 
 | Weather & live clock | Daylight / moon arc |
 | :---: | :---: |

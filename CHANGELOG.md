@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.3 (2026-12-28)
+Easier to read, and lighter on the battery.
+- **Glass follows your wallpaper**: on a bright one it becomes denser, so the text stays readable. The opacity in **Settings** now goes up to 95%, and **Let the wallpaper decide** gives it back.
+- **Much shorter wake-ups**: refreshing a widget kept the phone awake for about 45 seconds. Now it takes a second or two, and a widget that looks the same as before is left alone.
+- **Steadier live scores**: they no longer run into Android's hourly limit for background work, or lose the internet when the app has just been closed.
+- Less data on match days: between full updates, only the competitions with an unfinished match are asked again.
+- The countdown to an event redraws Agenda and Dashboard only, and only while the screen is on. The place name for weather is looked up again only after you have moved. With no widget placed, nothing runs in the background.
+- **Weather says so when it is old**: after an hour and a half without a new measurement it shows the forecast for the current hour and the time it is from. Big games no longer shows an old game clock.
+- **Taps**: the countdown in Agenda and Dashboard opens its event, and the temperature always opens the hourly forecast.
+- **Refresh all** names what it could not reach instead of always saying it worked.
+
 ## 0.7.2 (2026-12-28)
 - **Matches: news fills the free room.** With few matches on, a match keeps its normal size and football stories take the rest, as many as fit: up to nine in a tall widget. A match is only drawn large when there is no news to show, or **Football news** is off.
 

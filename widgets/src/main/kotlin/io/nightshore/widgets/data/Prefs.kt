@@ -21,10 +21,17 @@ class Prefs(context: Context) {
 
     fun setStyle(kind: Kind, style: Style) = sp.edit().putString("style_${kind.name}", style.name).apply()
 
-    /** Frosted-glass fill opacity, 45..60 percent. */
+    private val app = context.applicationContext
+
+    /** Frosted-glass fill opacity in percent. Until someone chooses one, it follows how bright the wallpaper is. */
     var glassAlpha: Int
-        get() = sp.getInt("glass_alpha", 52).coerceIn(45, 60)
-        set(v) = sp.edit().putInt("glass_alpha", v.coerceIn(45, 60)).apply()
+        get() = if (glassAuto) Backdrop.density(Backdrop.light(app)) else sp.getInt("glass_alpha", 52).coerceIn(45, 95)
+        set(v) = sp.edit().putInt("glass_alpha", v.coerceIn(45, 95)).apply()
+
+    /** Setting it to true gives up the chosen opacity. */
+    var glassAuto: Boolean
+        get() = !sp.contains("glass_alpha")
+        set(v) { if (v) sp.edit().remove("glass_alpha").apply() else glassAlpha = glassAlpha }
 
     var detail: Detail
         get() = runCatching { Detail.valueOf(sp.getString("detail", null) ?: "") }.getOrDefault(Detail.SPARK)

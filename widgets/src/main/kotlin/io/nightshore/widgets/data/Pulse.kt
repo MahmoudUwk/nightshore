@@ -64,6 +64,7 @@ object PulseRepo {
     private class CoreMeta(val index: Int, val curFile: File, val minKHz: Long, val maxKHz: Long)
 
     @Volatile private var last: PulseSnapshot? = null
+    @Volatile private var savedAt = 0L
     private val coreMeta: List<CoreMeta> by lazy { discoverCores() }
 
     fun sample(ctx: Context, recordHistory: Boolean = true, includeRamDetail: Boolean = false): PulseSnapshot {
@@ -136,14 +137,16 @@ object PulseRepo {
         else RamDetail(0f, 0f, 0f, (ramTotalGb - ramUsedGb).coerceAtLeast(0f), 0f, 0f)
 
         // ── Persisted micro-history for widget sparklines
-        val sp = Prefs(app).sp
-        val hist = loadHistory(sp).toMutableList()
+        // Kept in memory and saved now and then in a file of its own: a live widget adds to it every few seconds.
+        val sp = app.getSharedPreferences("pulse", Context.MODE_PRIVATE)
+        val hist = (last?.cpuHistory ?: loadHistory(sp)).toMutableList()
         if (recordHistory) {
             hist += cpuPct
             while (hist.size > MAX_HIST) hist.removeAt(0)
-            val arr = JSONArray()
-            hist.forEach { arr.put(it) }
-            sp.edit().putString(PREF_CPU_HIST, arr.toString()).apply()
+            if (now - savedAt !in 0 until 5 * 60_000L) {
+                savedAt = now
+                sp.edit().putString(PREF_CPU_HIST, JSONArray(hist).toString()).apply()
+            }
         }
 
         return PulseSnapshot(
@@ -167,6 +170,9 @@ object PulseRepo {
             cpuHistory = hist,
         ).also { last = it }
     }
+
+    /** For drawing: what was measured a moment ago is not measured again, and does not count twice in the history. */
+    fun fresh(ctx: Context): PulseSnapshot = last?.takeIf { System.currentTimeMillis() - it.sampledAt in 0 until 3_000L } ?: sample(ctx, recordHistory = true)
 
     fun latest(ctx: Context): PulseSnapshot = last ?: sample(ctx, recordHistory = true)
 

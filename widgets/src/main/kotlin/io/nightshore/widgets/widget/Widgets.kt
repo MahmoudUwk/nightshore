@@ -1,6 +1,10 @@
 package io.nightshore.widgets.widget
 
+import androidx.glance.appwidget.runComposition
+import androidx.glance.ExperimentalGlanceApi
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -37,7 +41,6 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
 import androidx.glance.currentState
 import androidx.glance.layout.Alignment
@@ -68,7 +71,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.nightshore.widgets.R
-import io.nightshore.widgets.data.AgendaData
 import io.nightshore.widgets.data.AgendaRepo
 import io.nightshore.widgets.data.Badges
 import io.nightshore.widgets.data.BigDemo
@@ -116,8 +118,15 @@ import io.nightshore.widgets.ui.PulseActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Bumped in each widget's Glance state to make it redraw from the latest data and settings. */
@@ -132,12 +141,12 @@ object Renderer {
         val prefs = Prefs(ctx)
         val style = prefs.style(kind)
         return when (kind) {
-            Kind.WEATHER -> WeatherRender.render(ctx, w, h, style, WeatherRepo.load(ctx), Refresher.busy, prefs.detail, now, stripPreferred = stripPreferred, static = static)
+            Kind.WEATHER -> WeatherRender.render(ctx, w, h, style, WeatherRepo.load(ctx)?.asOf(now), Refresher.busy, prefs.detail, now, stripPreferred = stripPreferred, static = static)
             Kind.AGENDA -> AgendaRender.render(ctx, w, h, style, AgendaRepo.load(ctx, now), now)
-            Kind.HERO -> HeroRender.render(ctx, w, h, style, WeatherRepo.load(ctx), AgendaRepo.load(ctx, now), Refresher.busy, now)
-            Kind.CLOCK -> ClockRender.render(ctx, w, h, style, WeatherRepo.load(ctx), now, static = static)
+            Kind.HERO -> HeroRender.render(ctx, w, h, style, WeatherRepo.load(ctx)?.asOf(now), AgendaRepo.load(ctx, now), Refresher.busy, now)
+            Kind.CLOCK -> ClockRender.render(ctx, w, h, style, WeatherRepo.load(ctx)?.asOf(now), now, static = static)
             Kind.NEWS -> NewsRender.render(ctx, w, h, style, NewsRepo.load(ctx), NewsRepo.fetchedAt(ctx), Refresher.busy, now, static)
-            Kind.PULSE -> PulseRender.render(ctx, w, h, style, PulseRepo.sample(ctx, recordHistory = !static))
+            Kind.PULSE -> PulseRender.render(ctx, w, h, style, if (static) PulseRepo.sample(ctx, recordHistory = false) else PulseRepo.fresh(ctx))
             Kind.MATCHES -> {
                 val taste = Taste.load(ctx)
                 val stored = MatchRepo.load(ctx, taste)
@@ -407,7 +416,7 @@ private fun NewsLayers(r: Rendered, list: NewsList) {
     }
 }
 
-abstract class CanvasWidget(private val kind: Kind, private val stripPreferred: Boolean = false) : GlanceAppWidget() {
+abstract class CanvasWidget(val kind: Kind, private val stripPreferred: Boolean = false) : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -415,7 +424,10 @@ abstract class CanvasWidget(private val kind: Kind, private val stripPreferred: 
             val tick = currentState(TICK) ?: 0L
             val size = LocalSize.current
             val ctx = LocalContext.current
-            val r = remember(tick, size) { Renderer.render(ctx, kind, size.width.value, size.height.value, stripPreferred = stripPreferred) }
+            val r = remember(tick, size) {
+                Renderer.render(ctx, kind, size.width.value, size.height.value, stripPreferred = stripPreferred)
+                    .also { Refresher.look(id, size.toString(), it.signature()) }
+            }
             val list = r.list
             when {
                 list != null -> NewsLayers(r, list)
@@ -481,7 +493,7 @@ class BigGamesWidget : CanvasWidget(Kind.BIG)
 abstract class BaseReceiver(override val glanceAppWidget: GlanceAppWidget) : GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        Refresher.schedule(context)
+        Refresher.schedule(context, calendar = glanceAppWidget.let { it is AgendaWidget || it is HeroWidget })
         Refresher.kick(context, force = false)
     }
 }
@@ -499,19 +511,9 @@ class PulseReceiver : BaseReceiver(PulseWidget()) {
     }
 }
 
-class MatchesReceiver : BaseReceiver(MatchesWidget()) {
-    override fun onDisabled(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(Refresher.MATCH_TICK)
-        super.onDisabled(context)
-    }
-}
+class MatchesReceiver : BaseReceiver(MatchesWidget())
 
-class BigGamesReceiver : BaseReceiver(BigGamesWidget()) {
-    override fun onDisabled(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(Refresher.BIG_TICK)
-        super.onDisabled(context)
-    }
-}
+class BigGamesReceiver : BaseReceiver(BigGamesWidget())
 
 /** Updates the System Pulse widget immediately when power changes or the app updates. */
 class PowerReceiver : BroadcastReceiver() {
@@ -567,50 +569,59 @@ class FlipCallback : ActionCallback {
 
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        Refresher.refresh(applicationContext, inputData.getBoolean("force", false), fromMinuteTick = tags.contains("minute"))
-        if (tags.contains("observer")) Refresher.observeCalendar(applicationContext, append = true)
+        Refresher.refresh(applicationContext, inputData.getBoolean("force", false))
+        if (tags.contains("observer") && Refresher.placed(applicationContext, Kind.AGENDA, Kind.HERO)) Refresher.observeCalendar(applicationContext, append = true)
         return Result.success()
     }
 }
 
-/** Keeps scores moving while a match on the widget is being played. */
-class MatchTickWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+/** Keeps going what moves by the minute: scores while something is on, and the countdown to an event. */
+class TickWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        Refresher.matchTick(applicationContext)
-        return Result.success()
-    }
-}
-
-/** The same for the big games of other sports. */
-class BigTickWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        Refresher.bigTick(applicationContext)
+        Refresher.tick(applicationContext)
         return Result.success()
     }
 }
 
 object Refresher {
-    const val MATCH_TICK = "matches"
-    const val BIG_TICK = "big"
+    private const val TICK_WORK = "tick"
 
     /** True while a user-requested refresh is in flight; widgets show "Updating…". */
     @Volatile var busy = false
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val widgets: List<GlanceAppWidget> by lazy {
+    private val widgets: List<Pair<CanvasWidget, Class<out BaseReceiver>>> by lazy {
         listOf(
-            WeatherStripWidget(), WeatherWidget(), AgendaWidget(), HeroWidget(),
-            ClockWidget(), NewsWidget(), PulseWidget(), MatchesWidget(), BigGamesWidget(),
+            WeatherStripWidget() to WeatherStripReceiver::class.java, WeatherWidget() to WeatherReceiver::class.java,
+            AgendaWidget() to AgendaReceiver::class.java, HeroWidget() to HeroReceiver::class.java,
+            ClockWidget() to ClockReceiver::class.java, NewsWidget() to NewsReceiver::class.java,
+            PulseWidget() to PulseReceiver::class.java, MatchesWidget() to MatchesReceiver::class.java,
+            BigGamesWidget() to BigGamesReceiver::class.java,
         )
     }
 
-    /** Periodic refresh every 15 min (WorkManager's floor) plus a wake-up whenever a calendar syncs. */
-    fun schedule(ctx: Context) {
+    /** The placed widgets of these [kinds], or all. Asked of Android itself, because Glance learns of a new one a little later. */
+    private fun placedWidgets(ctx: Context, kinds: Collection<Kind>? = null): List<Pair<CanvasWidget, Int>> {
+        val mgr = AppWidgetManager.getInstance(ctx)
+        return widgets.filter { kinds == null || it.first.kind in kinds }.flatMap { (w, r) -> mgr.getAppWidgetIds(ComponentName(ctx, r)).map { w to it } }
+    }
+
+    /** Whether any widget of these kinds is on a home screen, or any at all. */
+    fun placed(ctx: Context, vararg kinds: Kind): Boolean = placedWidgets(ctx, kinds.toList().ifEmpty { null }).isNotEmpty()
+
+    /** On opening the app: makes sure the refresh runs, if there is a widget for it to run for. */
+    fun ensureScheduled(ctx: Context) {
+        val app = ctx.applicationContext
+        scope.launch { if (placed(app)) schedule(app, calendar = placed(app, Kind.AGENDA, Kind.HERO)) }
+    }
+
+    /** Periodic refresh every 15 min (WorkManager's floor), and a wake-up whenever a [calendar] on show syncs. */
+    fun schedule(ctx: Context, calendar: Boolean) {
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
             "periodic", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<RefreshWorker>(15, TimeUnit.MINUTES).build(),
         )
-        observeCalendar(ctx, append = false)
+        if (calendar) observeCalendar(ctx, append = false)
     }
 
     fun observeCalendar(ctx: Context, append: Boolean) {
@@ -643,53 +654,54 @@ object Refresher {
         )
     }
 
-    suspend fun refresh(ctx: Context, force: Boolean, fromMinuteTick: Boolean = false) = withContext(Dispatchers.IO) {
-        if (!fromMinuteTick) {
+    /**
+     * Fetches what the placed widgets need, or on a tap ([force]) whatever can be had, and redraws. Returns what could
+     * not be reached, in words for the person who asked.
+     */
+    suspend fun refresh(ctx: Context, force: Boolean): List<String> = withContext(Dispatchers.IO) {
+        val wm = WorkManager.getInstance(ctx)
+        listOf("matches", "big", "minute").forEach { wm.cancelUniqueWork(it) } // as they were called up to 0.7.2
+        if (!force && !placed(ctx)) {
+            // The last widget is gone. Placing one starts all of this again.
+            listOf("periodic", "observer", TICK_WORK).forEach { wm.cancelUniqueWork(it) }
+            return@withContext emptyList()
+        }
+        val missed = ArrayList<String>()
+        suspend fun reach(what: String, fetch: suspend () -> Unit) {
             try {
-                WeatherRepo.refresh(ctx, if (force) 60_000L else 25 * 60_000L)
+                fetch()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Open-Meteo fetch failed: $e")
+                Log.w(TAG, "$what fetch failed: $e")
+                missed += what
             }
         }
+        if (force || placed(ctx, Kind.WEATHER, Kind.HERO, Kind.CLOCK)) reach("weather") { WeatherRepo.refresh(ctx, if (force) 60_000L else 25 * 60_000L) }
         // Headlines: only while a news widget is placed; every 3 hours, or at once on a tap.
-        if (!fromMinuteTick && GlanceAppWidgetManager(ctx).getGlanceIds(NewsWidget::class.java).isNotEmpty()) {
-            try {
-                NewsRepo.refresh(ctx, if (force) 60_000L else 3 * 3_600_000L)
-            } catch (e: Exception) {
-                Log.w(TAG, "HuggingNews fetch failed: $e")
-            }
-        }
+        if (placed(ctx, Kind.NEWS)) reach("headlines") { NewsRepo.refresh(ctx, if (force) 60_000L else 3 * 3_600_000L) }
         // Football: only while a matches widget is placed; the repo decides which days are worth asking for again.
-        val matches = !fromMinuteTick && GlanceAppWidgetManager(ctx).getGlanceIds(MatchesWidget::class.java).isNotEmpty()
-        if (matches) {
-            try {
+        if (placed(ctx, Kind.MATCHES)) {
+            reach("matches") {
                 MatchRepo.refresh(ctx, force)
                 MatchRepo.refreshAhead(ctx)
-                // Stories fill the room that today's matches leave, so they matter far less than a score.
-                if (FootballNews.onWidget(ctx)) runCatching { FootballNews.refresh(ctx, maxAge = if (force) 10 * 60_000L else 2 * 3_600_000L) }.onFailure { Log.w(TAG, "Football news failed: $it") }
-                Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) } + FootballNews.top(ctx, Taste.load(ctx), System.currentTimeMillis()).mapNotNull { it.teams.firstOrNull() })
-            } catch (e: Exception) {
-                Log.w(TAG, "Match fetch failed: $e")
             }
+            // Stories fill the room that today's matches leave, so they matter far less than a score.
+            if (FootballNews.onWidget(ctx)) runCatching { FootballNews.refresh(ctx, maxAge = if (force) 10 * 60_000L else 2 * 3_600_000L) }.onFailure { Log.w(TAG, "Football news failed: $it") }
+            Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) } + FootballNews.top(ctx, Taste.load(ctx), System.currentTimeMillis()).mapNotNull { it.teams.firstOrNull() })
         }
-        val big = !fromMinuteTick && GlanceAppWidgetManager(ctx).getGlanceIds(BigGamesWidget::class.java).isNotEmpty()
-        if (big) {
-            try {
+        if (placed(ctx, Kind.BIG)) {
+            reach("big games") {
                 BigGameRepo.refresh(ctx, force)
-                Badges.ensure(ctx, shownBig(ctx).flatMap { g -> g.rivals.map { it.side } })
-            } catch (e: Exception) {
-                Log.w(TAG, "Big games fetch failed: $e")
+                val now = System.currentTimeMillis()
+                BigGameRepo.load(ctx).filter { it.running(now) }.takeIf { it.isNotEmpty() }?.let { BigGameRepo.refreshLive(ctx, it) }
             }
+            Badges.ensure(ctx, shownBig(ctx).flatMap { g -> g.rivals.map { it.side } })
         }
         busy = false
-        val agenda = AgendaRepo.load(ctx)
-        // Counts only: event titles never go to the system log.
-        Log.i(TAG, "CalendarContract: granted=${agenda.granted} soon=${agenda.events.size} " +
-            "video=${agenda.events.count { it.video }} later=${agenda.later != null}")
         redraw(ctx)
-        scheduleEdge(ctx, agenda, fromMinuteTick)
-        if (matches) scheduleMatchTick(ctx, fromTick = false)
-        if (big) scheduleBigTick(ctx, fromTick = false)
+        scheduleTick(ctx, fromTick = false)
+        missed
     }
 
     /** Everything on show across the placed matches widgets. */
@@ -708,35 +720,7 @@ object Refresher {
             runCatching { MatchRepo.refresh(ctx, force = false); MatchRepo.refreshAhead(ctx) }.onFailure { Log.w(TAG, "Match fetch failed: $it") }
         }
         if (Badges.ensure(ctx, shownMatches(ctx).flatMap { listOf(it.home, it.away) }) || refetch) redrawMatches(ctx)
-        if (GlanceAppWidgetManager(ctx).getGlanceIds(MatchesWidget::class.java).isNotEmpty()) scheduleMatchTick(ctx, fromTick = false)
-    }
-
-    /** One step of the live loop. With the screen off nobody is looking, so nothing is fetched. */
-    suspend fun matchTick(ctx: Context) {
-        val now = System.currentTimeMillis()
-        val running = shownMatches(ctx).filter { it.running(now) }
-        if (running.isNotEmpty() && ctx.getSystemService(PowerManager::class.java).isInteractive) {
-            MatchRepo.refreshLive(ctx, running)
-            redrawMatches(ctx)
-        }
-        scheduleMatchTick(ctx, fromTick = true)
-    }
-
-    /** Every minute while a shown match is on, once at the next kick-off if that is near, otherwise not at all. */
-    private suspend fun scheduleMatchTick(ctx: Context, fromTick: Boolean) {
-        val now = System.currentTimeMillis()
-        val shown = shownMatches(ctx)
-        val delay = if (shown.any { it.running(now) }) 60_000L
-        else shown.filter { it.timeKnown && it.at > now && it.at - now < 16 * 60_000L }.minOfOrNull { it.at - now + 30_000L }
-        val wm = WorkManager.getInstance(ctx)
-        if (delay == null) {
-            if (!fromTick) wm.cancelUniqueWork(MATCH_TICK)
-            return
-        }
-        wm.enqueueUniqueWork(
-            MATCH_TICK, if (fromTick) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<MatchTickWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).build(),
-        )
+        scheduleTick(ctx, fromTick = false)
     }
 
     /** Everything on show across the placed Big games widgets. */
@@ -753,94 +737,102 @@ object Refresher {
             Badges.ensure(ctx, shownBig(ctx).flatMap { g -> g.rivals.map { it.side } })
             redrawBig(ctx)
         }
-        if (GlanceAppWidgetManager(ctx).getGlanceIds(BigGamesWidget::class.java).isNotEmpty()) scheduleBigTick(ctx, fromTick = false)
+        scheduleTick(ctx, fromTick = false)
     }
 
-    /** One step of the live loop, which like the one for football rests while the screen is off. */
-    suspend fun bigTick(ctx: Context) {
-        val now = System.currentTimeMillis()
-        val running = shownBig(ctx).filter { it.running(now) }
-        if (ctx.getSystemService(PowerManager::class.java).isInteractive) {
-            if (running.isNotEmpty()) BigGameRepo.refreshLive(ctx, running)
-            redrawBig(ctx)
+    private fun awake(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isInteractive
+
+    /** One step of what goes by the minute. With the screen off nobody is looking, so nothing is fetched or drawn. */
+    suspend fun tick(ctx: Context) = withContext(Dispatchers.IO) {
+        if (awake(ctx)) {
+            val now = System.currentTimeMillis()
+            shownMatches(ctx).filter { it.running(now) }.takeIf { it.isNotEmpty() }?.let { MatchRepo.refreshLive(ctx, it) }
+            shownBig(ctx).filter { it.running(now) }.takeIf { it.isNotEmpty() }?.let { BigGameRepo.refreshLive(ctx, it) }
+            redraw(ctx, setOf(Kind.MATCHES, Kind.BIG, Kind.AGENDA, Kind.HERO))
         }
-        scheduleBigTick(ctx, fromTick = true)
+        scheduleTick(ctx, fromTick = true)
     }
 
-    /** Every two minutes while a shown event is on, once at the next start if that is near, otherwise not at all. */
-    private suspend fun scheduleBigTick(ctx: Context, fromTick: Boolean) {
+    /**
+     * Asks for the next [tick]: in a minute while a shown game is on or an event is less than an hour away, otherwise at
+     * the next moment something starts or ends, if that comes before the regular refresh. There may be none.
+     */
+    private suspend fun scheduleTick(ctx: Context, fromTick: Boolean) {
         val now = System.currentTimeMillis()
-        val shown = shownBig(ctx)
-        val delay = if (shown.any { it.running(now) }) 120_000L
-        else shown.filter { it.timeKnown && it.at > now && it.at - now < 16 * 60_000L }.minOfOrNull { it.at - now + 30_000L }
+        val matches = shownMatches(ctx)
+        val big = shownBig(ctx)
+        val events = if (placed(ctx, Kind.AGENDA, Kind.HERO)) AgendaRepo.load(ctx).events.filter { !it.allDay } else emptyList()
+        val moving = matches.any { it.running(now) } || big.any { it.running(now) } || events.any { it.begin > now && it.begin - now <= 61 * 60_000L }
+        val moments = matches.filter { it.timeKnown }.map { it.at + 30_000L } + big.filter { it.timeKnown }.map { it.at + 30_000L } + events.flatMap { listOf(it.begin - 60 * 60_000L, it.begin, it.end) }
+        val next = listOfNotNull(
+            // With the screen off only now and then, to be ready when it comes on.
+            if (!moving) null else if (awake(ctx)) 60_000L - now % 60_000L + 500L else 2 * 60_000L,
+            moments.filter { it > now && it - now < 16 * 60_000L }.minOrNull()?.let { it - now + 500L },
+        ).minOrNull()
         val wm = WorkManager.getInstance(ctx)
-        if (delay == null) {
-            if (!fromTick) wm.cancelUniqueWork(BIG_TICK)
+        if (next == null) {
+            if (!fromTick) wm.cancelUniqueWork(TICK_WORK)
             return
         }
         wm.enqueueUniqueWork(
-            BIG_TICK, if (fromTick) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<BigTickWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).build(),
+            TICK_WORK, if (fromTick) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<TickWorker>().setInitialDelay(next, TimeUnit.MILLISECONDS).build(),
         )
     }
 
-    suspend fun redrawBig(ctx: Context) = redrawOnly(ctx, BigGamesWidget())
-    suspend fun redrawPulse(ctx: Context) = redrawOnly(ctx, PulseWidget())
-    suspend fun redrawMatches(ctx: Context) = redrawOnly(ctx, MatchesWidget())
+    suspend fun redrawBig(ctx: Context) = redraw(ctx, setOf(Kind.BIG))
+    suspend fun redrawPulse(ctx: Context) = redraw(ctx, setOf(Kind.PULSE))
+    suspend fun redrawMatches(ctx: Context) = redraw(ctx, setOf(Kind.MATCHES))
 
-    private suspend fun redrawOnly(ctx: Context, w: GlanceAppWidget) {
+    /** Draws the placed widgets of these [kinds] again, or all of them. */
+    suspend fun redraw(ctx: Context, kinds: Set<Kind>? = null) = withContext(Dispatchers.Default) {
         Ink.load(ctx)
         val mgr = GlanceAppWidgetManager(ctx)
-        for (id in mgr.getGlanceIds(w.javaClass)) {
-            runCatching {
-                updateAppWidgetState(ctx, id) { it[TICK] = System.nanoTime() }
-                w.update(ctx, id)
-            }.onFailure { Log.w(TAG, "redraw failed for ${w.javaClass.simpleName}", it) }
-        }
-    }
-
-    suspend fun redraw(ctx: Context) {
-        Ink.load(ctx)
-        val mgr = GlanceAppWidgetManager(ctx)
-        for (w in widgets) {
-            for (id in mgr.getGlanceIds(w.javaClass)) {
-                runCatching {
-                    updateAppWidgetState(ctx, id) { it[TICK] = System.nanoTime() }
-                    w.update(ctx, id)
-                }.onFailure { Log.w(TAG, "redraw failed for ${w.javaClass.simpleName}", it) }
+        for ((w, number) in placedWidgets(ctx, kinds)) {
+            runCatching { draw(ctx, w, mgr.getGlanceIdBy(number), number) }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it
+                Log.w(TAG, "redraw failed for ${w.javaClass.simpleName}", it)
             }
         }
         // Remember which palette the widgets now wear, so a change made while the app was not running is caught.
-        Prefs(ctx).sp.edit().putInt("seed_drawn", Ink.seed).apply()
+        if (kinds == null) Prefs(ctx).sp.edit().putInt("seed_drawn", Ink.seed).apply()
+    }
+
+    private val drawing = Mutex()
+    private val looks = ConcurrentHashMap<GlanceId, ConcurrentHashMap<String, Long>>()
+    private val drawn = ConcurrentHashMap<Int, String>()
+
+    /** What a widget came to look like at one size; see [Rendered.signature]. */
+    fun look(id: GlanceId, size: String, signature: Long) { looks.getOrPut(id) { ConcurrentHashMap() }[size] = signature }
+
+    /**
+     * Composes a widget once and hands the result to the launcher. Glance's own update keeps a session open for the better
+     * part of a minute afterwards, awake all the while, in case something changes: here everything that changes comes
+     * through this function anyway. One at a time, because the pictures are large.
+     */
+    @OptIn(ExperimentalGlanceApi::class)
+    private suspend fun draw(ctx: Context, w: CanvasWidget, id: GlanceId, number: Int) = drawing.withLock {
+        looks.remove(id)
+        var same = false
+        val launcher = AppWidgetManager.getInstance(ctx)
+        // Its size on the home screen. Left out, Glance would draw the smallest there can be.
+        val options = launcher.getAppWidgetOptions(number)
+        val views = withTimeout(20_000L) {
+            w.runComposition(ctx, id, options).map { views ->
+                val prefs = Prefs(ctx)
+                val look = looks[id].orEmpty().toSortedMap().toString() + prefs.style(w.kind) + prefs.glassAlpha + Ink.seed + prefs.secondZone + TimeFmt.overrideZoneId(ctx)
+                same = drawn.put(number, look) == look
+                // Right after this, Glance writes down which layout it used, by which the launcher tells that taps and
+                // places have moved. Leaving at once would cut that short.
+                delay(200)
+                views
+            }.first()
+        }
+        if (!same) launcher.updateAppWidget(number, views)
     }
 
     fun redrawAsync(ctx: Context) {
         val app = ctx.applicationContext
         scope.launch { redraw(app) }
-    }
-
-    /**
-     * Keeps the countdown honest between the 15-minute runs: ticks each minute while the next event is under
-     * an hour away, and wakes once at the moment an event ends or crosses the one-hour mark.
-     */
-    private fun scheduleEdge(ctx: Context, agenda: AgendaData, fromMinuteTick: Boolean) {
-        val now = System.currentTimeMillis()
-        val timed = agenda.events.filter { !it.allDay }
-        val soon = timed.any { it.begin > now && it.begin - now <= 61 * 60_000L }
-        val delay: Long? = if (soon) {
-            60_000L - now % 60_000L + 500L
-        } else {
-            val edges = timed.flatMap { listOf(it.end, it.begin - 60 * 60_000L, it.begin) }.filter { it > now && it - now < 16 * 60_000L }
-            edges.minOrNull()?.let { it - now + 500L }
-        }
-        val wm = WorkManager.getInstance(ctx)
-        if (delay == null) {
-            if (!fromMinuteTick) wm.cancelUniqueWork("minute")
-            return
-        }
-        wm.enqueueUniqueWork(
-            "minute", if (fromMinuteTick) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<RefreshWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).addTag("minute").build(),
-        )
     }
 }

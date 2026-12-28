@@ -181,6 +181,8 @@ object WeatherRender {
 
     /** Feels-like pill, replaced by a precipitation heads-up while one is relevant. Returns its width. */
     fun statusPill(p: Pane, wx: Weather, now: Long, fmt: TimeFmt, x: Float, y: Float): Float {
+        // How old it is matters more than how it feels.
+        if (wx.old) return p.pill("From ${fmt.dayTag(wx.fetchedAt, now).let { if (it.isEmpty()) "" else "$it " }}${fmt.time(wx.fetchedAt)}", x, y, 19f, p.tp(10.5f, Ink.CREAM, 600), Ink.CREAM)
         val note = precipNote(wx, now, fmt)
         return if (note != null) p.pill(note, x, y, 19f, p.tp(10.5f, 0xFFB5D2FF.toInt(), 600), Ink.RAIN)
         else p.pill("Feels like ${deg(wx.feels)}", x, y, 19f, p.tp(10.5f, Ink.ACCENT, 560))
@@ -241,7 +243,7 @@ object WeatherRender {
         val rowW = g + 8f + tempP.measureText(temp)
         val pillW = statusPill(p, wx, now, fmt, pad, top + 44f)
         val leftW = max(rowW, pillW)
-        p.hit(0f, 0f, pad + leftW + 10f, top + 68f, Act.Refresh)
+        p.hit(0f, 0f, pad + leftW + 10f, top + 68f, Act.Hourly)
 
         // Right-hand panel
         // Grows with the widget, but only so far: a very tall chart would exaggerate small temperature changes.

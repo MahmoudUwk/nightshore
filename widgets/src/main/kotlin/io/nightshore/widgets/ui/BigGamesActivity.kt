@@ -121,6 +121,10 @@ private fun BigGamesSheet(openId: String?, onDismiss: () -> Unit) {
         fetchedAt = BigGameRepo.fetchedAt(ctx)
         now = System.currentTimeMillis()
         refreshing = false
+        all.filter { it.running(now) }.takeIf { it.isNotEmpty() }?.let {
+            BigGameRepo.refreshLive(ctx, it)
+            all = BigGameRepo.load(ctx)
+        }
         Refresher.redrawBig(ctx)
     }
     LaunchedEffect(Unit) {

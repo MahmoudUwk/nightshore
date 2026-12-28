@@ -47,6 +47,19 @@ class PreviewReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         val ctx = context.applicationContext
+        intent.getStringExtra("paper")?.let { color ->
+            // A plain wallpaper, to see what Glass makes of it: --es paper "#FFFFFF"
+            thread {
+                val b = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.parseColor(color)) }
+                android.app.WallpaperManager.getInstance(ctx).setBitmap(b)
+                Thread.sleep(2500)
+                io.nightshore.widgets.data.Backdrop.forget()
+                val light = io.nightshore.widgets.data.Backdrop.light(ctx)
+                Log.i(TAG, "PAPER $color light=$light glass=${io.nightshore.widgets.data.Prefs(ctx).glassAlpha}")
+                pending.finish()
+            }
+            return
+        }
         if (intent.hasExtra("code")) {
             // Pretend it is this weather until the next fetch: --ei code 73 --ez night true
             val prefs = io.nightshore.widgets.data.Prefs(ctx)

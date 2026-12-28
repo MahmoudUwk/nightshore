@@ -76,8 +76,16 @@ class Weather(
     /** Every hour of the forecast window, starting at local midnight today. */
     val allHours: List<Hour>,
     val days: List<Day>,
+    /** Nothing was measured lately, so the current values are what the forecast said for this hour. */
+    val old: Boolean = false,
 ) {
-    /** Hours from the current one onward. */
+    /** This weather, or once the measurement is an hour and a half old, the forecast for the hour it is now. */
+    fun asOf(now: Long): Weather {
+        if (now - fetchedAt < 90 * 60_000L) return this
+        val h = allHours.lastOrNull { it.at <= now }?.takeIf { now - it.at < 3_600_000L } ?: return Weather(place, fetchedAt, zone, temp, feels, code, isDay, wind, humidity, windUnit, allHours, days, old = true)
+        return Weather(place, fetchedAt, zone, h.temp, h.temp, h.code, h.isDay, h.wind, humidity, windUnit, allHours, days, old = true)
+    }
+
     /** From the current hour on. The first one carries the measured temperature, so "now" reads the same everywhere. */
     fun hoursFrom(now: Long): List<Hour> = allHours.filter { it.at > now - 3_600_000L }
         .mapIndexed { i, h -> if (i == 0 && h.at <= now) Hour(h.at, temp, h.pop, code, isDay, wind) else h }
@@ -186,10 +194,15 @@ object WeatherRepo {
         }
     }
 
+    private const val UNNAMED = "Current location"
+
     private fun saveFix(context: Context, fix: Location) {
         val prefs = Prefs(context)
+        // The same spot, as far as weather goes: its name is known, so nobody has to be asked for it again.
+        val before = prefs.deviceFix
+        if (before != null && before.third != UNNAMED && distanceKm(fix.latitude, fix.longitude, before.first, before.second) < 2 && !(prefs.hasCity && before.third != prefs.city)) return
         val nearCity = prefs.hasCity && distanceKm(fix.latitude, fix.longitude, prefs.cityLat, prefs.cityLon) < 45
-        var name = if (nearCity) prefs.city else "Current location"
+        var name = if (nearCity) prefs.city else UNNAMED
         if (!nearCity && Geocoder.isPresent()) {
             @Suppress("DEPRECATION")
             runCatching {

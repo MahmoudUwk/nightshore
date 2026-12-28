@@ -127,7 +127,21 @@ class Rendered(
     val clockBand: ClockBand? = null, val fx: List<Fx> = emptyList(),
     /** Scenes to play behind [bitmap], which then comes without its surface. */
     val sky: List<SkyScene> = emptyList(),
-)
+) {
+    /** The same for two pictures that look and act the same, so that a widget without news is left alone. */
+    fun signature(): Long {
+        val crc = java.util.zip.CRC32()
+        fun add(b: Bitmap) { crc.update(java.nio.ByteBuffer.allocate(b.byteCount).also { b.copyPixelsToBuffer(it); it.rewind() }) }
+        fun add(s: String) = crc.update(s.toByteArray())
+        add(bitmap)
+        add(hits.joinToString { "${it.x} ${it.y} ${it.w} ${it.h} ${it.act}" } + description + base)
+        clockBand?.let { add("${it.x} ${it.top} ${it.w} ${it.h} ${it.timeSize} ${it.sub} ${it.zoneId}") }
+        add(fx.joinToString { "${it.kind} ${it.x} ${it.y} ${it.w} ${it.h} ${it.color}" })
+        for (t in sky) { add("${t.move}"); t.frames.forEach(::add) }
+        list?.let { l -> add(l.items.joinToString { it.link + it.title + NewsRender.readMeta(it, l.now) }) }
+        return crc.value
+    }
+}
 
 /**
  * Android refuses a widget update whose pictures add up to more than one and a half screens, and a launcher may ask for

@@ -1,0 +1,6 @@
+- Glass follows your wallpaper: denser on a bright one, so text stays readable
+- Far shorter wake-ups, less data on match days, and nothing in the background when no widget is placed
+- Steadier live scores
+- Weather says when it is old
+- The countdown in Agenda opens its event
+- Refresh all names what it could not reach

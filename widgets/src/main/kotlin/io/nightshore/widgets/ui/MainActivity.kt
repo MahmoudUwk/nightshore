@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Ink.load(this)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Ink.NIGHT))
-        Refresher.schedule(this)
+        Refresher.ensureScheduled(this)
         if (intent?.data?.getQueryParameter("focus") == "location") openLocationToken++
         if (intent?.data?.getQueryParameter("focus") == "matches") openMatchesToken++
         setContent { NightshoreAppScreen(openLocationToken, openMatchesToken) }
@@ -531,18 +531,21 @@ private fun WidgetsTab(
     }
 
     val stageH = selected.previewHeight + 32f
-    val skyMid = lerp(Ui.night, Ui.surface, 0.55f)
-    val skyBot = lerp(Ui.surface, Ui.accent, 0.14f)
+    // The stage is as bright as the wallpaper, so what is seen here is what will be on the home screen.
+    val day = remember(rev) { io.nightshore.widgets.data.Backdrop.light(ctx) > 0.3f }
+    val skyTop = if (day) Color(0xFFDCE8F5) else Ui.night
+    val skyMid = if (day) Color(0xFFC3D6EB) else lerp(Ui.night, Ui.surface, 0.55f)
+    val skyBot = if (day) Color(0xFFA9C2DE) else lerp(Ui.surface, Ui.accent, 0.14f)
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
             .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-            .background(Brush.verticalGradient(listOf(Ui.night, skyMid, skyBot))),
+            .background(Brush.verticalGradient(listOf(skyTop, skyMid, skyBot))),
     ) {
         val wDp = maxWidth.value - 28f
         val stars = remember { List(56) { Triple(Random.nextFloat(), Random.nextFloat(), Random.nextFloat()) } }
-        Canvas(Modifier.fillMaxWidth().height(stageH.dp)) {
+        if (!day) Canvas(Modifier.fillMaxWidth().height(stageH.dp)) {
             stars.forEachIndexed { idx, (x, y, s) ->
                 val tint = if (idx % 9 == 0) Ui.cream else Color.White
                 drawCircle(tint.copy(alpha = 0.20f + s * 0.50f), 0.6f + s * 1.9f, Offset(x * size.width, y * size.height))
@@ -768,14 +771,16 @@ private fun SettingsTab(
             (ctx as? android.app.Activity)?.recreate()
         }
         var alpha by remember(rev) { mutableFloatStateOf(prefs.glassAlpha.toFloat()) }
-        Label("Glass opacity: ${alpha.toInt()}%")
+        val auto = remember(rev) { prefs.glassAuto }
+        Label("Glass opacity: ${alpha.toInt()}%" + if (auto) ", set by your wallpaper" else "")
         Slider(
             value = alpha,
             onValueChange = { alpha = it },
             onValueChangeFinished = { prefs.glassAlpha = alpha.toInt(); onRestyle() },
-            valueRange = 45f..60f,
+            valueRange = 45f..95f,
             colors = SliderDefaults.colors(thumbColor = Ui.accent, activeTrackColor = Ui.accent, inactiveTrackColor = Ui.surface),
         )
+        if (!auto) SubtleAction("Let the wallpaper decide") { prefs.glassAuto = true; onRestyle() }
         ToggleRow("Living sky", "Slow rain, snow, stars, sun and aurora behind the weather. Rests between scenes and in Battery Saver.", remember(rev) { prefs.skyScenes }) { on ->
             prefs.skyScenes = on
             onRestyle()
@@ -816,9 +821,9 @@ private fun SettingsTab(
                 refreshing = true
                 refreshState = ""
                 scope.launch {
-                    val ok = runCatching { Refresher.refresh(ctx, force = true) }.isSuccess
+                    val missed = runCatching { Refresher.refresh(ctx, force = true) }.getOrDefault(listOf("anything"))
                     refreshing = false
-                    refreshState = if (ok) "Updated." else "Refresh failed."
+                    refreshState = if (missed.isEmpty()) "Updated." else "Couldn\u2019t reach: ${missed.joinToString(", ")}. Showing the last copy."
                     onRev()
                 }
             }

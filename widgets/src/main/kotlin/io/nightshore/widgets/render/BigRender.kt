@@ -71,8 +71,9 @@ object BigRender {
         p.background()
         val fmt = TimeFmt(ctx, TimeFmt.displayZone(ctx))
         val shown = BigPick.pick(all, now, capacity(h, style))
+        val fresh = now - fetchedAt < 8 * 60_000L
         if (h < COMPACT_H) {
-            if (shown.isEmpty()) empty(p, all, fetchedAt, busy, h / 2) else lead(p, shown[0], RectF(p.pad - 2f, 0f, w - p.pad + 2f, h), now, fmt, card = false)
+            if (shown.isEmpty()) empty(p, all, fetchedAt, busy, h / 2) else lead(p, shown[0], RectF(p.pad - 2f, 0f, w - p.pad + 2f, h), now, fmt, fresh, card = false)
             return p.done(describe(shown, now, fmt), shown.firstOrNull()?.let { Act.OpenBig(it.id) } ?: Act.BigGames)
         }
         val headY = top(style) + HEADER / 2f
@@ -96,11 +97,11 @@ object BigRender {
             // Room to spare goes to the first, up to a point, and then to the rows.
             val leadH = if (rows.isEmpty()) avail else min(96f, avail - rows.size * ROW - 4f)
             val rowH = if (rows.isEmpty()) 0f else min(52f, (avail - leadH - 4f) / rows.size)
-            lead(p, shown[0], RectF(edge(p), y0, w - edge(p), y0 + leadH), now, fmt, card = true)
+            lead(p, shown[0], RectF(edge(p), y0, w - edge(p), y0 + leadH), now, fmt, fresh, card = true)
             p.hit(0f, y0, w, leadH, Act.OpenBig(shown[0].id))
             rows.forEachIndexed { i, g ->
                 val y = y0 + leadH + 4f + i * rowH
-                row(p, g, RectF(edge(p), y, w - edge(p), y + rowH), now, fmt)
+                row(p, g, RectF(edge(p), y, w - edge(p), y + rowH), now, fmt, fresh)
                 p.hit(0f, y, w, rowH, Act.OpenBig(g.id))
             }
         }
@@ -129,6 +130,9 @@ object BigRender {
         }
     }
 
+    /** The minute or the round, unless the copy is too old for that: then only that it is on. */
+    fun clock(g: BigGame, fresh: Boolean): String = if (g.state == MatchState.LIVE && !fresh) "Live" else g.clock
+
     fun score(g: BigGame): String = if (g.rivals.size == 2 && g.rivals.all { it.score.isNotEmpty() }) "${g.rivals[0].score} \u2013 ${g.rivals[1].score}" else ""
 
     /** What there is to say about it besides its name: who is in it, or how it went. */
@@ -139,7 +143,7 @@ object BigRender {
         else -> ""
     }
 
-    private fun lead(p: Pane, g: BigGame, r: RectF, now: Long, fmt: TimeFmt, card: Boolean) {
+    private fun lead(p: Pane, g: BigGame, r: RectF, now: Long, fmt: TimeFmt, fresh: Boolean, card: Boolean) {
         val on = g.running(now)
         if (card) {
             val rad = 15f
@@ -154,7 +158,7 @@ object BigRender {
             p.c.drawRoundRect(r, rad, rad, p.stroke(if (on) Ink.a(Ink.CREAM, 0.55f) else Ink.a(Ink.ACCENT, 0.26f), 0.9f, shadow = false))
         }
         // With both sides known and the day come, it is a scoreboard; until then what counts is the wait.
-        if (g.rivals.size == 2 && (on || g.state == MatchState.POST || days(g, now, fmt) <= 0)) return board(p, g, r, now, fmt)
+        if (g.rivals.size == 2 && (on || g.state == MatchState.POST || days(g, now, fmt) <= 0)) return board(p, g, r, now, fmt, fresh)
         val mark = min(40f, r.height() - 22f)
         val mx = r.left + 13f
         val cy = r.centerY()
@@ -163,7 +167,7 @@ object BigRender {
         val left = mx + mark + 13f
         val wait = days(g, now, fmt)
         val figureW = if (on || g.state == MatchState.POST) {
-            val s = if (g.state == MatchState.POST) "Over" else g.clock.ifEmpty { "On now" }
+            val s = if (g.state == MatchState.POST) "Over" else clock(g, fresh).ifEmpty { "On now" }
             val sp = p.tp(13f, stateInk(g, now), 660)
             p.text(p.fit(s, sp, 90f), right, cy + 4.6f, sp, Paint.Align.RIGHT)
             min(90f, sp.measureText(s))
@@ -196,7 +200,7 @@ object BigRender {
     }
 
     /** The two sides with the score or the hour between them, under the name of the occasion. */
-    private fun board(p: Pane, g: BigGame, r: RectF, now: Long, fmt: TimeFmt) {
+    private fun board(p: Pane, g: BigGame, r: RectF, now: Long, fmt: TimeFmt, fresh: Boolean) {
         val on = g.running(now)
         val cx = r.centerX()
         val capP = p.tp(11.6f, Ink.TEXT, 620)
@@ -222,7 +226,7 @@ object BigRender {
         val size = listOf(27f, 24f, 21f, 18f, 15f, 12.5f).firstOrNull { p.tp(it, Ink.TEXT, 380, display = true).measureText(middle) <= room } ?: 12.5f
         val my = by + badge / 2f + (if (middle.isEmpty()) -4f else size * 0.36f)
         p.text(middle, cx, my, p.tp(size, if (on) Ink.CREAM else Ink.TEXT, 380, display = true), Paint.Align.CENTER)
-        val under = when { on -> g.clock.ifEmpty { "Started" }; g.state == MatchState.POST -> g.clock; else -> "Today" }
+        val under = when { on -> clock(g, fresh).ifEmpty { "Started" }; g.state == MatchState.POST -> g.clock; else -> "Today" }
         val up = p.tp(11f, stateInk(g, now), 640)
         p.text(p.fit(under, up, room), cx, my + (if (middle.isEmpty()) 8f else 15f), up, Paint.Align.CENTER)
     }
@@ -234,7 +238,7 @@ object BigRender {
     }
 
     /** The date on a small calendar leaf, then what it is. One that is over has a green word there instead. */
-    private fun row(p: Pane, g: BigGame, r: RectF, now: Long, fmt: TimeFmt) {
+    private fun row(p: Pane, g: BigGame, r: RectF, now: Long, fmt: TimeFmt, fresh: Boolean) {
         val leaf = min(36f, r.height() - 6f)
         val cy = r.centerY()
         val box = RectF(r.left + 3f, cy - leaf / 2, r.left + 3f + leaf * 1.06f, cy + leaf / 2)
@@ -262,7 +266,7 @@ object BigRender {
         val tp = p.tp(size, Ink.TEXT, 600)
         val sp = p.tp(10.8f, p.text2, 470)
         val time = if (done || on) "" else g.date(fmt.zone).format(DateTimeFormatter.ofPattern("EEE", Locale.getDefault())) + (if (g.timeKnown) " " + fmt.time(g.at) else "")
-        val sub = listOf(about(g), if (on) listOf(score(g), g.clock).filter { it.isNotEmpty() }.joinToString(" ") else time, if (about(g).isEmpty()) g.detail.ifEmpty { g.series.takeIf { it !in g.title }.orEmpty() } else "").filter { it.isNotEmpty() }.joinToString("  \u00B7  ")
+        val sub = listOf(about(g), if (on) listOf(score(g), clock(g, fresh)).filter { it.isNotEmpty() }.joinToString(" ") else time, if (about(g).isEmpty()) g.detail.ifEmpty { g.series.takeIf { it !in g.title }.orEmpty() } else "").filter { it.isNotEmpty() }.joinToString("  \u00B7  ")
         p.text(p.fit(g.title, tp, room), left, if (sub.isEmpty()) cy + size * 0.36f else cy - 2.6f, tp)
         if (sub.isNotEmpty()) p.text(p.fit(sub, sp, room), left, cy + 12.2f, sp)
     }
