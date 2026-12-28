@@ -11,6 +11,8 @@
     <string name="d_news">Headlines from the HuggingNews Atom feed (no AI runs in this app). Tap a story to read inside the app.</string>
     <string name="w_big">Big games</string>
     <string name="d_big">The next final, title fight or major in any sport but football, and how long there is to wait.</string>
+    <string name="w_todo">To-do</string>
+    <string name="d_todo">Your list, kept only on this phone. Tick things off right on the home screen.</string>
     <string name="w_matches">Matches</string>
     <string name="d_matches">Today\u2019s big football games, live. Tap a score or a team, or make it taller for more games and news.</string>
     <string name="w_pulse">System Pulse</string>

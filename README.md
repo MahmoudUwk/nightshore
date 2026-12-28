@@ -74,6 +74,12 @@ Every widget supports **Clear**, **Glass** (follows how bright your wallpaper is
 
 *Big games shows only the events that everyone talks about, in every sport but football: finals, title fights in MMA, boxing and Muay Thai, majors, the NBA's top teams against each other and a few classics. It counts the days to the next one and keeps score while it is on.*
 
+<p align="center">
+  <img src="screenshots/todo.png" alt="To-do widget" width="420" />
+</p>
+
+*To-do keeps a simple list on your phone and nowhere else. Tick things off right on the home screen.*
+
 *Pick your favourite teams and competitions under **Widgets → Matches**. The widget shows today's matches in kick-off order, with who scored and when: gold while they are played, green once they are over. Big football stories fill any room that is left. Tap a score for the match's events, line-ups and stats, or a team for its place in every competition, its matches and its news. The full list goes from yesterday to weeks ahead. The **`VIP` switch** is on to begin with and keeps only the big international competitions; turn it off to add your favourites and regional ones. Scores update every minute or two while a match is on and the screen is awake. Demo teams shown.*
 
 | Agenda (demo events) | Dashboard (weather + demo events) |

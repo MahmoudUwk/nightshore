@@ -14,6 +14,7 @@ Widgets:
 - AI briefing: Headlines from the public HuggingNews Atom feed with an in-app reader (fetched only while placed; no AI runs in the app).
 - Matches: Football fixtures, live scores and scorers for your favourite teams and the biggest games. Tap a score for events, line-ups and stats, or a team for its league tables, matches and news (fetched only while in use).
 - Big games: The next final, title fight, major or top NBA game in any sport but football, with the days left to wait and live scores (fetched only while in use).
+- To-do: A simple list to tick off on the home screen, stored only on your phone.
 - Agenda: Next-up countdown and events from Android's local calendar store (enable "Sync calendars" in Outlook if you use Outlook).
 - Dashboard: Weather and upcoming events side by side.
 - Live wallpapers: Browse free looping wallpapers and download the ones you like (fetched only when you open the gallery).

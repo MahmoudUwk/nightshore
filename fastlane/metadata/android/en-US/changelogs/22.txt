@@ -1,0 +1,1 @@
+- New widget: To-do. Tick things off right on the home screen, add with +, paste a whole list, undo mistakes. The list stays on your phone and is never sent anywhere.

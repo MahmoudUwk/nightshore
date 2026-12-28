@@ -64,6 +64,13 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Nightshore.Sheet" />
         <activity
+            android:name=".ui.TodoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Nightshore.Sheet" />
+        <activity
             android:name=".ui.PulseActivity"
             android:exported="false"
             android:excludeFromRecents="true"
@@ -145,6 +152,10 @@
         <receiver android:name=".widget.BigGamesReceiver" android:exported="true" android:label="@string/w_big">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/info_big" />
+        </receiver>
+        <receiver android:name=".widget.TodoReceiver" android:exported="true" android:label="@string/w_todo">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/info_todo" />
         </receiver>
         <receiver android:name=".widget.PowerReceiver" android:exported="false">
             <intent-filter>

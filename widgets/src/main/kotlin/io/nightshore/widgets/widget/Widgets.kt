@@ -28,6 +28,7 @@ import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.GlanceAppWidget
@@ -90,6 +91,7 @@ import io.nightshore.widgets.data.Style
 import io.nightshore.widgets.data.TAG
 import io.nightshore.widgets.data.Taste
 import io.nightshore.widgets.data.TimeFmt
+import io.nightshore.widgets.data.TodoRepo
 import io.nightshore.widgets.data.WeatherRepo
 import io.nightshore.widgets.render.Act
 import io.nightshore.widgets.render.BigRender
@@ -107,6 +109,7 @@ import io.nightshore.widgets.render.PulseRender
 import io.nightshore.widgets.render.Rendered
 import io.nightshore.widgets.render.SkyMove
 import io.nightshore.widgets.render.SkyScene
+import io.nightshore.widgets.render.TodoRender
 import io.nightshore.widgets.render.WeatherRender
 import io.nightshore.widgets.ui.BigGamesActivity
 import io.nightshore.widgets.ui.HourlyActivity
@@ -115,6 +118,7 @@ import io.nightshore.widgets.ui.MainActivity
 import io.nightshore.widgets.ui.MatchesActivity
 import io.nightshore.widgets.ui.NewsActivity
 import io.nightshore.widgets.ui.PulseActivity
+import io.nightshore.widgets.ui.TodoActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -155,6 +159,7 @@ object Renderer {
                 if (static && stored.isEmpty()) MatchRender.render(ctx, w, h, style, MatchDemo.matches(now), taste, news, now, false, now)
                 else MatchRender.render(ctx, w, h, style, stored, taste, news, MatchRepo.fetchedAt(ctx), Refresher.busy, now)
             }
+            Kind.TODO -> TodoRender.render(ctx, w, h, style, TodoRepo.load(ctx).ifEmpty { if (static) TodoRepo.demo() else emptyList() })
             Kind.BIG -> {
                 val stored = BigGameRepo.load(ctx)
                 if (static && stored.isEmpty()) BigRender.render(ctx, w, h, style, BigDemo.games(now), now, false, now)
@@ -178,6 +183,10 @@ fun toAction(ctx: Context, act: Act): Action = when (act) {
     Act.ToggleVip -> actionRunCallback<VipCallback>()
     Act.Matches -> actionStartActivity(MatchesActivity.intent(ctx))
     is Act.OpenMatch -> actionStartActivity(MatchesActivity.intent(ctx, act.id))
+    Act.Todo -> actionStartActivity(TodoActivity.intent(ctx))
+    Act.AddTask -> actionStartActivity(TodoActivity.intent(ctx, add = true))
+    is Act.OpenTask -> actionStartActivity(TodoActivity.intent(ctx, act.id))
+    is Act.TickTask -> actionRunCallback<TickTaskCallback>(actionParametersOf(TASK to act.id))
     Act.BigGames -> actionStartActivity(BigGamesActivity.intent(ctx))
     is Act.OpenBig -> actionStartActivity(BigGamesActivity.intent(ctx, act.id))
     is Act.OpenTeam -> actionStartActivity(MatchesActivity.intent(ctx, act.team))
@@ -489,10 +498,12 @@ class NewsWidget : CanvasWidget(Kind.NEWS)
 class PulseWidget : CanvasWidget(Kind.PULSE)
 class MatchesWidget : CanvasWidget(Kind.MATCHES)
 class BigGamesWidget : CanvasWidget(Kind.BIG)
+class TodoWidget : CanvasWidget(Kind.TODO)
 
-abstract class BaseReceiver(override val glanceAppWidget: GlanceAppWidget) : GlanceAppWidgetReceiver() {
+abstract class BaseReceiver(override val glanceAppWidget: GlanceAppWidget, private val quiet: Boolean = false) : GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
+        if (quiet) return
         Refresher.schedule(context, calendar = glanceAppWidget.let { it is AgendaWidget || it is HeroWidget })
         Refresher.kick(context, force = false)
     }
@@ -514,6 +525,9 @@ class PulseReceiver : BaseReceiver(PulseWidget()) {
 class MatchesReceiver : BaseReceiver(MatchesWidget())
 
 class BigGamesReceiver : BaseReceiver(BigGamesWidget())
+
+/** Nothing to fetch and nothing that changes by itself, so unlike the others it asks for no background work. */
+class TodoReceiver : BaseReceiver(TodoWidget(), quiet = true)
 
 /** Updates the System Pulse widget immediately when power changes or the app updates. */
 class PowerReceiver : BroadcastReceiver() {
@@ -558,6 +572,17 @@ class VipCallback : ActionCallback {
     }
 }
 
+private val TASK = ActionParameters.Key<Long>("task")
+
+/** The ring in front of a task: done, or not after all. */
+class TickTaskCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val app = context.applicationContext
+        TodoRepo.toggle(app, parameters[TASK] ?: return)
+        Refresher.redraw(app, setOf(Kind.TODO))
+    }
+}
+
 /** Tapping a compact forecast row flips it between the 5-day and the hourly view. */
 class FlipCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -596,7 +621,7 @@ object Refresher {
             AgendaWidget() to AgendaReceiver::class.java, HeroWidget() to HeroReceiver::class.java,
             ClockWidget() to ClockReceiver::class.java, NewsWidget() to NewsReceiver::class.java,
             PulseWidget() to PulseReceiver::class.java, MatchesWidget() to MatchesReceiver::class.java,
-            BigGamesWidget() to BigGamesReceiver::class.java,
+            BigGamesWidget() to BigGamesReceiver::class.java, TodoWidget() to TodoReceiver::class.java,
         )
     }
 
@@ -609,10 +634,13 @@ object Refresher {
     /** Whether any widget of these kinds is on a home screen, or any at all. */
     fun placed(ctx: Context, vararg kinds: Kind): Boolean = placedWidgets(ctx, kinds.toList().ifEmpty { null }).isNotEmpty()
 
+    /** Whether anything on show can change by itself. */
+    private fun moving(ctx: Context): Boolean = placedWidgets(ctx, Kind.entries - Kind.TODO).isNotEmpty()
+
     /** On opening the app: makes sure the refresh runs, if there is a widget for it to run for. */
     fun ensureScheduled(ctx: Context) {
         val app = ctx.applicationContext
-        scope.launch { if (placed(app)) schedule(app, calendar = placed(app, Kind.AGENDA, Kind.HERO)) }
+        scope.launch { if (moving(app)) schedule(app, calendar = placed(app, Kind.AGENDA, Kind.HERO)) }
     }
 
     /** Periodic refresh every 15 min (WorkManager's floor), and a wake-up whenever a [calendar] on show syncs. */
@@ -661,7 +689,7 @@ object Refresher {
     suspend fun refresh(ctx: Context, force: Boolean): List<String> = withContext(Dispatchers.IO) {
         val wm = WorkManager.getInstance(ctx)
         listOf("matches", "big", "minute").forEach { wm.cancelUniqueWork(it) } // as they were called up to 0.7.2
-        if (!force && !placed(ctx)) {
+        if (!force && !moving(ctx)) {
             // The last widget is gone. Placing one starts all of this again.
             listOf("periodic", "observer", TICK_WORK).forEach { wm.cancelUniqueWork(it) }
             return@withContext emptyList()

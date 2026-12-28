@@ -173,6 +173,8 @@ class PreviewReceiver : BroadcastReceiver() {
                         val at = intent.getLongExtra("matchAt", now)
                         save("big${n}_$t", io.nightshore.widgets.render.BigRender.render(ctx, w, hh, s, if (intent.getBooleanExtra("calm", false)) big.filter { it.state == io.nightshore.widgets.data.MatchState.PRE } else big, at, false, at).bitmap)
                     }
+                    val todo = if (demo) io.nightshore.widgets.data.TodoRepo.demo() else io.nightshore.widgets.data.TodoRepo.load(ctx)
+                    for ((n, hh) in listOf("1" to h1, "2" to h2, "3" to h3)) save("todo${n}_$t", io.nightshore.widgets.render.TodoRender.render(ctx, w, hh, s, todo).bitmap)
                     save("news4_$t", NewsRender.render(ctx, w, 320f, s, news, NewsRepo.fetchedAt(ctx), false, now, static = true).bitmap)
                 }
                 if (demo && wx != null) {

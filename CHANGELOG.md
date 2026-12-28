@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0 (2026-12-28)
+- **New widget: To-do.** Tap the ring in front of a task to tick it off right on the home screen, and **+** to add one.
+- In the list, tap a task to change it, move it to the top or delete it, with **Undo**. Paste several lines and each becomes a task. **Share** gives the list as text, for a copy elsewhere.
+- The list is one small file on your phone. It is never sent anywhere, and is not part of phone backups. The widget needs no background work at all.
+
 ## 0.7.3 (2026-12-28)
 Easier to read, and lighter on the battery.
 - **Glass follows your wallpaper**: on a bright one it becomes denser, so the text stays readable. The opacity in **Settings** now goes up to 95%, and **Let the wallpaper decide** gives it back.

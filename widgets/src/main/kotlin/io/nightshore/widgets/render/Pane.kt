@@ -101,6 +101,10 @@ sealed interface Act {
     data object Matches : Act
     data object ToggleVip : Act
     data object BigGames : Act
+    data object Todo : Act
+    data object AddTask : Act
+    data class TickTask(val id: Long) : Act
+    data class OpenTask(val id: Long) : Act
     data class OpenBig(val id: String) : Act
     data class OpenMatch(val id: String) : Act
     data class OpenTeam(val team: io.nightshore.widgets.data.Side) : Act

@@ -132,6 +132,7 @@ import io.nightshore.widgets.widget.HeroReceiver
 import io.nightshore.widgets.data.BigGameRepo
 import io.nightshore.widgets.data.Sport
 import io.nightshore.widgets.widget.BigGamesReceiver
+import io.nightshore.widgets.widget.TodoReceiver
 import io.nightshore.widgets.widget.MatchesReceiver
 import io.nightshore.widgets.widget.NewsReceiver
 import io.nightshore.widgets.widget.NewsWidget
@@ -214,6 +215,8 @@ private val ENTRIES = listOf(
         "Add to home screen" to MatchesReceiver::class.java),
     Entry(Kind.BIG, "Big games", "Only the events everyone talks about, in every sport but football: finals, title fights, majors and the NBA\u2019s top teams.", 190f,
         "Add to home screen" to BigGamesReceiver::class.java),
+    Entry(Kind.TODO, "To-do", "Your list, kept only on this phone. Tick things off right on the home screen.", 190f,
+        "Add to home screen" to TodoReceiver::class.java),
     Entry(Kind.PULSE, "Pulse", "Battery, power, temp, RAM & CPU.", 166f,
         "Add to home screen" to PulseReceiver::class.java),
     Entry(Kind.NEWS, "Briefing", "HuggingNews feed reader.", 225f,
@@ -643,6 +646,7 @@ private fun WidgetsTab(
                 }
                 SecondaryPill("Open the full list") { ctx.startActivity(BigGamesActivity.intent(ctx)) }
             }
+            Kind.TODO -> SecondaryPill("Open the list") { ctx.startActivity(TodoActivity.intent(ctx)) }
             Kind.AGENDA, Kind.HERO -> Unit
         }
 
